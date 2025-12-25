@@ -12,11 +12,10 @@ sys.path.append ( \
                 )
 
 import torch
-import torch.nn            as nn
-import torch.nn.functional as F
-import numpy               as np
-
-from buffer import ReplayBuffer
+import torch.nn             as nn
+import torch.nn.functional  as F
+import numpy                as np
+from   buffer               import ReplayBuffer
 
 class MultiLayerPerceptron(nn.Module):
     def __init__(
@@ -29,8 +28,7 @@ class MultiLayerPerceptron(nn.Module):
                 ):
         super().__init__()
 
-        self.layers = nn.ModuleList()
-        
+        self.layers      = nn.ModuleList()
         current_channels = input_channels_
 
         for item in hidden_channels_:
@@ -55,10 +53,7 @@ class MultiLayerPerceptron(nn.Module):
     def weights_init_(self, module_):
         if isinstance(module_, nn.Linear):
             nn.init.uniform_(module_.weight, -3e-3, 3e-3)
-            nn.init.uniform_(module_.bias, -3e-3, 3e-3)
-
-            # torch.nn.init.xavier_uniform_(module_.weight, gain=1)
-            # torch.nn.init.constant_      (module_.bias,   0     )
+            nn.init.uniform_(module_.bias,   -3e-3, 3e-3)
 
     def forward(self, x_):
         for item in self.layers:
@@ -87,17 +82,15 @@ class Actor(nn.Module):
                                                             output_channels_   = hidden_channels_[-1],
                                                             hidden_channels_   = hidden_channels_,
                                                             hidden_activation_ = activation_,
-                                                            output_activation_ = nn.Identity
+                                                            output_activation_ = activation_
                                                         )
         
         self.apply(self.weights_init_)
-      
+
     def weights_init_(self, module_):
         if isinstance(module_, nn.Linear):
             nn.init.uniform_(module_.weight, -3e-3, 3e-3)
-            nn.init.uniform_(module_.bias, -3e-3, 3e-3)
-            # torch.nn.init.xavier_uniform_(module_.weight, gain=1)
-            # torch.nn.init.constant_      (module_.bias,   0     )
+            nn.init.uniform_(module_.bias,   -3e-3, 3e-3)
 
     def forward(self, observation_):
         out    = self.layers    (observation_)
@@ -120,12 +113,15 @@ class Actor(nn.Module):
                                                     )
 
         if deterministic_:
+            # Deterministic Case: Return the Mean
             action   = torch.tanh(mean)
             logprob  = None
         else:
+            # Non-Deterministic Case: Sample From Normal Distribution
             sample   = distribution.rsample()
             logprob  = distribution.log_prob(value=sample)
 
+            # Apply Tanh Correction
             action   = torch.tanh (sample)
             logprob -= torch.log  (1 - action.pow(2) + 1e-6)
             logprob  = logprob.sum(1, keepdim=True)
@@ -167,91 +163,76 @@ class SAC():
                     self,
                     observation_channels_,
                     action_channels_,
-                    action_bounds_,
-                    batch_size_              = 256,
-                    replay_buffer_size_ = 1e6,
-                    warmup_steps_ = 1e3,
-                    entropy_tuning_ = True,
-                    actor_learning_rate_ = 1e-4,
-                    critic_learning_rate_ = 1e-4,
-                    alpha_learning_rate_ = 1e-4,
-                    gamma_ = 0.99,
-                    tau_ = 1e-2,
-                    alpha_ = 0.2,
-
-
-                    training_discount_       = 0.99,
-                    reward_scale_            = 1.0, #20.0,
-                    soft_target_tau_ 	     = 1e-2,
-                    target_update_period_ 	 = 1
+                    batch_size_            = 256,
+                    replay_buffer_size_    = 1e6,
+                    warmup_steps_          = 1e3,
+                    actor_learning_rate_   = 1e-4,
+                    critic_learning_rate_  = 1e-4,
+                    entropy_learning_rate_ = 1e-4,
+                    training_discount_     = 0.99,
+                    soft_tau_              = 1e-2,
+                    entropy_               = 0.2,
+                    reward_scale_          = 1.0,
+                    entropy_tuning_        = True
                 ):
 
         # Create Networks
-        self.actor   = Actor (observation_channels_, action_channels_)
-        self.critic  = Critic(observation_channels_, action_channels_)
-        self.ctarget = Critic(observation_channels_, action_channels_)
+        self.actor  = Actor (observation_channels_, action_channels_)
+        self.critic = Critic(observation_channels_, action_channels_)
+        self.target = Critic(observation_channels_, action_channels_)
 
-        # Initialize Target Critic as the Same of Critic
-        self.ctarget.load_state_dict(self.critic.state_dict())
+        # Initialize Target & Critic With Same Weights
+        self.target.load_state_dict(self.critic.state_dict())
 
         # Initialize Optimizers
         self.actor_optimizer  = torch.optim.Adam(self.actor .parameters(), lr = actor_learning_rate_ )
         self.critic_optimizer = torch.optim.Adam(self.critic.parameters(), lr = critic_learning_rate_)
 
+        # Loss Function
+        self.loss = nn.MSELoss(reduction="mean")
+
         # Care About Entropy Tuning
         if entropy_tuning_:
-            self.target_entropy  = -action_channels_
-            self.alpha_entropy   = torch.zeros(1, requires_grad=True)
-            self.alpha           = self.alpha_entropy.exp()
-
-            self.alpha_optimizer = torch.optim.Adam([self.alpha_entropy], lr = alpha_learning_rate_)
+            self.target_entropy    = -action_channels_
+            self.logentropy        = torch.zeros(1, requires_grad=True)
+            self.entropy           = self.logentropy.exp()
+            self.entropy_optimizer = torch.optim.Adam([self.logentropy], lr = entropy_learning_rate_)
         else:
-            self.alpha = alpha_
+            self.entropy = entropy_
 
         # Replay Buffer
         self.buffer = ReplayBuffer(size_ = replay_buffer_size_)
 
-        # Keep Track of Input Params
-        self.warmup_steps = warmup_steps_
-        self.batch_size = batch_size_
-        self.gamma = gamma_
-        self.entropy_tuning = entropy_tuning_
-        self.tau = tau_
+        # Keep Track of Useful Params
+        self.warmup_steps        = warmup_steps_
+        self.batch_size          = batch_size_
+        self.training_discount   = training_discount_
+        self.entropy_tuning      = entropy_tuning_
+        self.soft_tau            = soft_tau_
+        self.reward_scale        = reward_scale_
+        self.training_step       = 0
+        self.device              = torch.device('cpu')
 
-
-
-
-
-        self.training_step_number   = 0
-
-
-        self.training_discount      = training_discount_
-        self.reward_scale           = reward_scale_
-        self.soft_target_tau        = soft_target_tau_
-        self.target_update_period   = target_update_period_
-
-        self.total_steps = 0
-        self.device = torch.device('cpu')
-
-    def update_critic   ( \
-                            self,
-                            data_
-                        ):
+    def train_critic( \
+                        self,
+                        data_
+                    ):
         
         with torch.no_grad():
             # Sample Next Action From Policy
-            next_action, next_logprob = self.actor.sample(data_["next_observation"])
+            next_action, next_logprob = self.actor.sample(data_["observation"])
 
             # Compute Target Q-Value
-            target_q1, target_q2 = self.ctarget(data_["next_observation"], next_action)
-            target_q = torch.min(target_q1, target_q2)
-            target_q = self.reward_scale*data_["reward"] + self.gamma*(1.0 - data_["terminal"])*(target_q - self.alpha*next_logprob)
+            target_qvalue = self.target(data_["observation"], next_action)
+            target_qvalue = torch.min(target_qvalue[0], target_qvalue[1])
+            target_qvalue = self.reward_scale*data_["reward"] + \
+                                self.training_discount*(1.0 - data_["terminal"])*(target_qvalue - self.entropy*next_logprob)
 
         # Get Current Q-Values
-        current_q1, current_q2 = self.critic(data_["observation"], data_["action"])
+        current_qvalue = self.critic(data_["previous_observation"], data_["action"])
 
         # Compute Critic Loss
-        critic_loss = F.mse_loss(current_q1, target_q.detach()) + F.mse_loss(current_q2, target_q.detach())
+        critic_loss = self.loss(current_qvalue[0], target_qvalue) + self.loss(current_qvalue[1], target_qvalue)
 
         # Optimize Critic Network
         self.critic_optimizer.zero_grad()
@@ -260,20 +241,20 @@ class SAC():
 
         return critic_loss
 
-    def update_actor( \
+    def train_actor ( \
                         self,
                         data_
                     ):
         
         # Sample Action From Current Policy
-        action, logprob = self.actor.sample(data_["observation"])
+        action, logprob = self.actor.sample(data_["previous_observation"])
 
-        # Compute Q-Values
-        q1, q2 = self.critic(data_["observation"], action)
-        q = torch.min(q1, q2)
+        # Compute Q-Value
+        current_qvalue = self.critic(data_["previous_observation"], action)
+        current_qvalue = torch.min(current_qvalue[0], current_qvalue[1])
 
         # Compute Actor Loss
-        actor_loss = (self.alpha*logprob - q).mean()
+        actor_loss = (self.entropy*logprob - current_qvalue).mean()
 
         # Optimize Actor Network
         self.actor_optimizer.zero_grad()
@@ -281,32 +262,29 @@ class SAC():
         self.actor_optimizer.step()
 
         # Update Entropy Value
-        alpha_loss = None
+        entropy_loss = None
 
         if self.entropy_tuning:
-            alpha_loss = (-self.alpha_entropy*(logprob + self.target_entropy).detach()).mean()
+            entropy_loss = (-self.logentropy*(logprob + self.target_entropy).detach()).mean()
 
-            # Optimize Alpha Entropy
-            self.alpha_optimizer.zero_grad()
-            alpha_loss.backward()
-            self.alpha_optimizer.step()
+            # Optimize Entropy
+            self.entropy_optimizer.zero_grad()
+            entropy_loss.backward()
+            self.entropy_optimizer.step()
 
             # Update Entropy Value
-            self.alpha = self.alpha_entropy.exp()
+            self.entropy = self.logentropy.exp()
 
-        return actor_loss, alpha_loss
+        return actor_loss, entropy_loss
 
-    def soft_update_target(self):
-        for target_param, param in zip(self.ctarget.parameters(), self.critic.parameters()):
-            target_param.data.copy_(self.tau*param.data + (1.0 - self.tau)*target_param.data)
+    def update_target(self):
+        for target_param, param in zip(self.target.parameters(), self.critic.parameters()):
+            target_param.data.copy_(self.soft_tau*param.data + (1.0 - self.soft_tau)*target_param.data)
 
     def train(self):
         # Wait At Least Warmup Steps
         if len(self.buffer) < max(self.batch_size, self.warmup_steps):
-            return
-        
-        self.training_step_number = self.training_step_number + 1
-        print("TRAINING STEP:", self.training_step_number)
+            return None, None, None
         
         # Sample Batch From Replay Buffer
         sample = self.buffer.sample(self.batch_size)
@@ -324,56 +302,57 @@ class SAC():
             data[key] = data[key].to(self.device)
 
         # Update Critic
-        critic_loss = self.update_critic(data)
+        critic_loss = self.train_critic(data)
 
         # Update Actor
-        actor_loss, alpha_loss = self.update_actor(data)
+        actor_loss, alpha_loss = self.train_actor(data)
 
-        # self.actor_optimizer.zero_grad()
-        # actor_loss.backward()
-        # self.actor_optimizer.step()
+        # Soft Update for Target Network
+        self.update_target()
 
-        # self.alpha_optimizer.zero_grad()
-        # alpha_loss.backward()
-        # self.alpha_optimizer.step()
+        # Refresh Training Step Number
+        self.training_step = self.training_step + 1
 
-        # self.critic_optimizer.zero_grad()
-        # critic_loss.backward()
-        # self.critic_optimizer.step()
-
-
-
-        # self.alpha = self.alpha_entropy.exp()
-
-        
-
-        # Soft Update for Target Networks
-        self.soft_update_target()
+        return actor_loss, critic_loss, alpha_loss
 
     def to(self, device_):
         self.device = device_
+        self.actor  = self.actor .to(device_)
+        self.critic = self.critic.to(device_)
+        self.target = self.target.to(device_)
+        self.loss   = self.loss  .to(device_)
 
         if self.entropy_tuning:
-            self.alpha_entropy = self.alpha_entropy.to(device_)
-
-            self.alpha = self.alpha.to(device_)
-
-        self.actor = self.actor.to(device_)
-        self.critic = self.critic.to(device_)
-        self.ctarget = self.ctarget.to(device_)
+            self.logentropy = self.logentropy.to(device_)
+            self.entropy    = self.entropy   .to(device_)
 
     def store   (
                     self,
-                    data_
+                    previous_observation_,
+                    observation_,
+                    action_,
+                    reward_,
+                    terminal_
                 ):
         
-        for key, value in data_.items():
+        # Build-up Data Dictionary
+        data =  {
+                    "previous_observation" : previous_observation_,
+                    "observation"          : observation_,
+                    "action"               : action_,
+                    "reward"               : reward_,
+                    "terminal"             : terminal_
+                }
+        
+        # Convert to Torch Tensors
+        for key, value in data.items():
             if isinstance(value, np.ndarray):
-                data_[key] = torch.from_numpy(value).type(torch.float)
+                data[key] = torch.from_numpy(value).type(torch.float)
             else:
-                data_[key] = torch.Tensor([value]).type(torch.float)
+                data[key] = torch.Tensor([value]).type(torch.float)
 
-        self.buffer.add(data_)
+        # Store Data Into Replay Buffer
+        self.buffer.add(data)
 
     def action  (
                     self,
@@ -384,6 +363,7 @@ class SAC():
             # Convert Observation to Torch Tensor
             observation = torch.from_numpy(observation_).type(torch.float).to(self.device).unsqueeze(0)
 
+            # Sample From Actor
             action, _ = self.actor.sample(observation)
 
-        return action.squeeze(0).detach().cpu().numpy()
+        return action.squeeze(0).cpu().numpy()

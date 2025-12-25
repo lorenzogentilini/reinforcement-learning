@@ -11,67 +11,90 @@ sys.path.append ( \
                                     )[0]
                 )
 
-import gymnasium as gym
-import time
 import torch
-import numpy as np
-from math import prod
-from sac         import SAC
+import gymnasium         as gym
+import numpy             as np
+import matplotlib.pyplot as plt
+from   sac               import SAC
 
 EPISODES = 100000
 
 if __name__ == "__main__":
-    # env = gym.make("Humanoid-v5", render_mode="human")
-    env = gym.make("InvertedPendulum-v5", render_mode="human")
-    # env = gym.make("InvertedDoublePendulum-v5", render_mode="human")
+    # Initialize Environment
+    # environment = gym.make("Humanoid-v5", render_mode="human")
+    environment = gym.make("InvertedDoublePendulum-v5", render_mode="human")
+    # environment = gym.make("InvertedPendulum-v5", render_mode="human")
     
-    print(env.observation_space.shape)
-    print(env.action_space.shape)
-    print(env.action_space.high)
-    print(env.action_space.low)
+    # Print Infos
+    print("Observation Space Size:",   environment.observation_space.shape)
+    print("Action Space Size:",        environment.action_space.shape     )
+    print("Action Space Upper Bound:", environment.action_space.high      )
+    print("Action Space Lower Bound:", environment.action_space.low       )
 
-    agent = SAC     (
-                        observation_channels_ = env.observation_space.shape[0],
-                        action_channels_      = env.action_space.shape[0],
-                        action_bounds_     = torch.Tensor(env.action_space.high)
-                    )
+    # Initialize RL Agent
+    agent = SAC (
+                    observation_channels_ = environment.observation_space.shape[0],
+                    action_channels_      = environment.action_space.shape[0]
+                )
 
-    device = torch.device('cpu')
+    # Check for Device
     if torch.cuda.is_available():
-        device = torch.device('cuda')
+        agent.to(torch.device('cuda'))
 
-    agent.to(device)
+    # Initialize Data for Log
+    figure   = plt.figure()
+    episodes = []
+    rewards  = []
     
+    # Start Training
     for episode in range(EPISODES):
-        previous_observation, _ = env.reset()
-        terminal   = 0
+        previous_observation, _ = environment.reset()
+        action_lower_bound      = environment.action_space.low
+        action_uppuer_bound     = environment.action_space.high
+        episode_reward          = 0
+        terminal_value          = 0
 
-        while not terminal:
-            action = agent.action(previous_observation.flatten())
+        while not terminal_value:
+            # Sample Action From Agent
+            action = agent.action(previous_observation)
 
-            lb = env.action_space.low
-            ub = env.action_space.high
+            # Scale Action in Between Bounds
+            scaled_action = action_lower_bound + 0.5*(1.0 + action)*(action_uppuer_bound - action_lower_bound)
+            scaled_action = np.clip(scaled_action, action_lower_bound, action_uppuer_bound)
 
-            scaled_action = lb + (action + 1.) * 0.5 * (ub - lb)
-            scaled_action = np.clip(scaled_action, lb, ub)
+            # Apply Action to the Environment
+            observation, reward, terminal, truncation, _ = environment.step(scaled_action)
 
-            print(action, scaled_action)
+            # Elaborate Observation
+            terminal_value  = terminal or truncation
+            episode_reward += reward
 
-            observation, reward, terminal, truncation, _ = env.step(scaled_action)
-
-            terminal = terminal or truncation
-
-            env.render()
-
-            data =  {
-                        "observation"     : previous_observation,
-                        "next_observation": observation,
-                        "action"          : action,
-                        "terminal"        : terminal,
-                        "reward"          : reward
-                    }
+            agent.store ( \
+                            previous_observation,
+                            observation,
+                            action,
+                            reward,
+                            terminal_value
+                        )
             
-            previous_observation = observation
-            
-            agent.store(data)
+            # Perform a Training Iteration
             agent.train()
+
+            # Perform a Rendering Step
+            environment.render()
+
+            # Refresh Previous Observation
+            previous_observation = observation
+
+        # Save Episode Infos
+        episodes.append(episode)
+        rewards .append(episode_reward)
+
+        # Log Episode Infos
+        print("Episode Reward:", episode_reward)
+
+        plt.clf
+        plt.title("Episode Total Reward")
+        plt.plot (episodes, rewards, color="seagreen")
+        plt.draw ()
+        plt.pause(1e-6)
