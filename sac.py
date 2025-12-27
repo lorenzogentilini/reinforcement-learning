@@ -154,6 +154,11 @@ class Critic(nn.Module):
                                             output_activation_  = nn.Identity
                                         )
     
+    def weights_init_(self, module_):
+        if isinstance(module_, nn.Linear):
+            nn.init.uniform_(module_.weight, -3e-3, 3e-3)
+            nn.init.uniform_(module_.bias,   -3e-3, 3e-3)
+
     def forward(self, observation_, action_):
         return  self.Q1(torch.cat((observation_, action_), dim = -1)), \
                 self.Q2(torch.cat((observation_, action_), dim = -1))
@@ -173,6 +178,8 @@ class SAC():
                     soft_tau_              = 1e-2,
                     entropy_               = 0.2,
                     reward_scale_          = 1.0,
+                    gradient_steps_        = 1,
+                    realization_number_    = 1,
                     entropy_tuning_        = True
                 ):
 
@@ -204,20 +211,18 @@ class SAC():
         self.buffer = ReplayBuffer(size_ = replay_buffer_size_)
 
         # Keep Track of Useful Params
-        self.warmup_steps        = warmup_steps_
+        self.warmup_steps        = warmup_steps_*realization_number_
         self.batch_size          = batch_size_
         self.training_discount   = training_discount_
         self.entropy_tuning      = entropy_tuning_
         self.soft_tau            = soft_tau_
         self.reward_scale        = reward_scale_
+        self.gradient_steps      = gradient_steps_
+        self.realization_number  = realization_number_
         self.training_step       = 0
         self.device              = torch.device('cpu')
 
-    def train_critic( \
-                        self,
-                        data_
-                    ):
-        
+    def train_critic(self, data_):
         with torch.no_grad():
             # Sample Next Action From Policy
             next_action, next_logprob = self.actor.sample(data_["observation"])
@@ -241,11 +246,7 @@ class SAC():
 
         return critic_loss
 
-    def train_actor ( \
-                        self,
-                        data_
-                    ):
-        
+    def train_actor(self, data_):
         # Sample Action From Current Policy
         action, logprob = self.actor.sample(data_["previous_observation"])
 
@@ -282,38 +283,71 @@ class SAC():
             target_param.data.copy_(self.soft_tau*param.data + (1.0 - self.soft_tau)*target_param.data)
 
     def train(self):
+        total_actor_loss   = 0.0
+        total_critic_loss  = 0.0
+        total_entropy_loss = 0.0
+
         # Wait At Least Warmup Steps
         if len(self.buffer) < max(self.batch_size, self.warmup_steps):
-            return None, None, None
+            return total_actor_loss, total_critic_loss, total_entropy_loss
         
-        # Sample Batch From Replay Buffer
-        sample = self.buffer.sample(self.batch_size)
+        for _ in range(self.gradient_steps*self.realization_number):
+            # Sample Batch From Replay Buffer
+            sample = self.buffer.sample(self.batch_size)
 
-        # Compose Batch & Move to Device
-        data = {}
-        for item in sample:
-            for key, value in item.items():
-                if key in data.keys():
-                    data[key] = torch.cat((data[key], value.unsqueeze(0)), dim=0)
-                else:
-                    data[key] = value.unsqueeze(0)
+            # Compose Batch & Move to Device
+            data = {}
+            for item in sample:
+                for key, value in item.items():
+                    if key in data.keys():
+                        data[key] = torch.cat((data[key], value.unsqueeze(0)), dim=0)
+                    else:
+                        data[key] = value.unsqueeze(0)
 
-        for key, value in data.items():
-            data[key] = data[key].to(self.device)
+            for key, value in data.items():
+                data[key] = data[key].to(self.device)
 
-        # Update Critic
-        critic_loss = self.train_critic(data)
+            # Update Critic
+            critic_loss = self.train_critic(data)
 
-        # Update Actor
-        actor_loss, alpha_loss = self.train_actor(data)
+            # Update Actor
+            actor_loss, entropy_loss = self.train_actor(data)
 
-        # Soft Update for Target Network
-        self.update_target()
+            # Soft Update for Target Network
+            self.update_target()
 
-        # Refresh Training Step Number
-        self.training_step = self.training_step + 1
+            # Refresh Training Step Number
+            self.training_step = self.training_step + 1
+            
+            total_actor_loss   += actor_loss
+            total_critic_loss  += critic_loss
+            total_entropy_loss += entropy_loss
 
-        return actor_loss, critic_loss, alpha_loss
+        return  total_actor_loss   / self.gradient_steps*self.realization_number, \
+                total_critic_loss  / self.gradient_steps*self.realization_number, \
+                total_entropy_loss / self.gradient_steps*self.realization_number
+    
+    def save(self, path_):
+        if not os.path.exists(path_):
+            os.makedirs(path_, exist_ok = True)
+
+        torch.save(self.actor .state_dict(), path_ + "/sacactor.pth" )
+        torch.save(self.critic.state_dict(), path_ + "/saccritic.pth")
+        torch.save(self.target.state_dict(), path_ + "/sactarget.pth")
+
+    def load(self, path_):
+        if os.path.exists(path_):
+            try:
+                self.actor .load_state_dict(torch.load(path_ + "/sacactor.pth" , weights_only = True))
+                self.critic.load_state_dict(torch.load(path_ + "/saccritic.pth", weights_only = True))
+                self.target.load_state_dict(torch.load(path_ + "/sactarget.pth", weights_only = True))
+                print("Loaded Weights From", path_)
+
+            except:
+                self.actor .apply(self.actor .weights_init_)
+                self.critic.apply(self.critic.weights_init_)
+                self.target.apply(self.target.weights_init_)
+                print("Unable to Load Weights From", path_)
 
     def to(self, device_):
         self.device = device_
@@ -354,11 +388,7 @@ class SAC():
         # Store Data Into Replay Buffer
         self.buffer.add(data)
 
-    def action  (
-                    self,
-                    observation_
-                ):
-        
+    def action(self, observation_):
         with torch.no_grad():
             # Convert Observation to Torch Tensor
             observation = torch.from_numpy(observation_).type(torch.float).to(self.device).unsqueeze(0)
@@ -367,3 +397,6 @@ class SAC():
             action, _ = self.actor.sample(observation)
 
         return action.squeeze(0).cpu().numpy()
+    
+    def istraining(self):
+        return len(self.buffer) > max(self.batch_size, self.warmup_steps)
