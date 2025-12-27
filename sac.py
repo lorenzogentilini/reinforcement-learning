@@ -82,7 +82,7 @@ class Actor(nn.Module):
                                                             output_channels_   = hidden_channels_[-1],
                                                             hidden_channels_   = hidden_channels_,
                                                             hidden_activation_ = activation_,
-                                                            output_activation_ = activation_
+                                                            output_activation_ = nn.Identity
                                                         )
         
         self.apply(self.weights_init_)
@@ -225,19 +225,19 @@ class SAC():
     def train_critic(self, data_):
         with torch.no_grad():
             # Sample Next Action From Policy
-            next_action, next_logprob = self.actor.sample(data_["observation"])
+            next_action, next_logprob = self.actor.sample(data_["next_observation"])
 
             # Compute Target Q-Value
-            target_qvalue = self.target(data_["observation"], next_action)
+            target_qvalue = self.target(data_["next_observation"], next_action)
             target_qvalue = torch.min(target_qvalue[0], target_qvalue[1])
             target_qvalue = self.reward_scale*data_["reward"] + \
                                 self.training_discount*(1.0 - data_["terminal"])*(target_qvalue - self.entropy*next_logprob)
 
         # Get Current Q-Values
-        current_qvalue = self.critic(data_["previous_observation"], data_["action"])
+        current_qvalue = self.critic(data_["observation"], data_["action"])
 
         # Compute Critic Loss
-        critic_loss = self.loss(current_qvalue[0], target_qvalue) + self.loss(current_qvalue[1], target_qvalue)
+        critic_loss = self.loss(current_qvalue[0], target_qvalue.detach()) + self.loss(current_qvalue[1], target_qvalue.detach())
 
         # Optimize Critic Network
         self.critic_optimizer.zero_grad()
@@ -248,10 +248,10 @@ class SAC():
 
     def train_actor(self, data_):
         # Sample Action From Current Policy
-        action, logprob = self.actor.sample(data_["previous_observation"])
+        action, logprob = self.actor.sample(data_["observation"])
 
         # Compute Q-Value
-        current_qvalue = self.critic(data_["previous_observation"], action)
+        current_qvalue = self.critic(data_["observation"], action)
         current_qvalue = torch.min(current_qvalue[0], current_qvalue[1])
 
         # Compute Actor Loss
@@ -263,7 +263,7 @@ class SAC():
         self.actor_optimizer.step()
 
         # Update Entropy Value
-        entropy_loss = None
+        entropy_loss = 0.0
 
         if self.entropy_tuning:
             entropy_loss = (-self.logentropy*(logprob + self.target_entropy).detach()).mean()
@@ -323,9 +323,9 @@ class SAC():
             total_critic_loss  += critic_loss
             total_entropy_loss += entropy_loss
 
-        return  total_actor_loss   / self.gradient_steps*self.realization_number, \
-                total_critic_loss  / self.gradient_steps*self.realization_number, \
-                total_entropy_loss / self.gradient_steps*self.realization_number
+        return  total_actor_loss   / (self.gradient_steps*self.realization_number), \
+                total_critic_loss  / (self.gradient_steps*self.realization_number), \
+                total_entropy_loss / (self.gradient_steps*self.realization_number)
     
     def save(self, path_):
         if not os.path.exists(path_):
@@ -362,8 +362,8 @@ class SAC():
 
     def store   (
                     self,
-                    previous_observation_,
                     observation_,
+                    next_observation_,
                     action_,
                     reward_,
                     terminal_
@@ -371,11 +371,11 @@ class SAC():
         
         # Build-up Data Dictionary
         data =  {
-                    "previous_observation" : previous_observation_,
-                    "observation"          : observation_,
-                    "action"               : action_,
-                    "reward"               : reward_,
-                    "terminal"             : terminal_
+                    "observation"     : observation_,
+                    "next_observation": next_observation_,
+                    "action"          : action_,
+                    "reward"          : reward_,
+                    "terminal"        : terminal_
                 }
         
         # Convert to Torch Tensors
@@ -396,7 +396,7 @@ class SAC():
             # Sample From Actor
             action, _ = self.actor.sample(observation)
 
-        return action.squeeze(0).cpu().numpy()
+        return action.squeeze(0).detach().cpu().numpy()
     
     def istraining(self):
         return len(self.buffer) > max(self.batch_size, self.warmup_steps)
