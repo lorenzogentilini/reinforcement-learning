@@ -67,12 +67,16 @@ class Actor(nn.Module):
                     observation_channels_,
                     action_channels_,
                     hidden_channels_ = [256, 256],
-                    activation_      = nn.Tanh
+                    activation_      = nn.Tanh,
+                    minimum_logstddev_  = -20,
+                    maximum_logstddev_  =  2
                 ):
         super().__init__()
 
+        self.minimum_logstddev = minimum_logstddev_
+        self.maximum_logstddev = maximum_logstddev_
         self.mean_layer   = nn.Linear(hidden_channels_[-1], action_channels_)
-        self.stddev_layer = nn.Parameter(torch.zeros(1, action_channels_))
+        self.stddev_layer = nn.Linear(hidden_channels_[-1], action_channels_)
         self.layers       = MultiLayerPerceptron( \
                                                     input_channels_    = observation_channels_,
                                                     output_channels_   = hidden_channels_[-1],
@@ -88,11 +92,20 @@ class Actor(nn.Module):
 
         nn.init.orthogonal_(self.mean_layer.weight, gain = 0.01)
         nn.init.constant_  (self.mean_layer.bias,   0.0)
+        
+        nn.init.uniform_(self.stddev_layer.weight, -3e-3, 3e-3)
+        nn.init.uniform_(self.stddev_layer.bias,   -3e-3, 3e-3)
 
     def forward(self, observation_):
         out    = self.layers(observation_)
         mean   = self.mean_layer(out)
-        stddev = torch.exp(self.stddev_layer)
+        stddev = torch.exp  ( \
+                                torch.clamp ( \
+                                                self.stddev_layer(out),
+                                                min = self.minimum_logstddev,
+                                                max = self.maximum_logstddev
+                                            )
+                            )
         
         return mean, stddev
     
@@ -172,7 +185,7 @@ class PPO():
                     training_discount_     = 0.99,
                     gae_lambda_            = 0.95,
                     clip_epsilon_          = 0.2,
-                    entropy_coefficient_   = 0.01,
+                    entropy_coefficient_   = 0.02,
                     value_coefficient_     = 0.5,
                     max_gradient_norm_     = 0.5,
                     realization_number_    = 1
@@ -210,13 +223,14 @@ class PPO():
         with torch.no_grad():
             all_values = []
             for ii in range(len(self.buffer)):
-                # value = self.critic(self.buffer.get(ii)["observation"].to(self.device))
-                all_values.append(self.buffer.get(ii)["value"])
+                value = self.critic(self.buffer.get(ii)["observation"].to(self.device))
+                all_values.append(value)
+                # all_values.append(self.buffer.get(ii)["value"])
 
             for ii in reversed(range(len(self.buffer))):
                 if ii == len(self.buffer) - 1:
-                    next_value = self.buffer.get(ii)["value"].to(self.device) * (1.0 - self.buffer.get(ii)["terminal"].to(self.device))
-                    # next_value = self.critic(self.buffer.get(ii)["next_observation"].to(self.device))
+                    # next_value = self.buffer.get(ii)["value"].to(self.device) * (1.0 - self.buffer.get(ii)["terminal"].to(self.device))
+                    next_value = self.critic(self.buffer.get(ii)["next_observation"].to(self.device))
                 else:
                     next_value = all_values[ii + 1].to(self.device)
 
@@ -232,14 +246,12 @@ class PPO():
                 # gae = td_error + self.training_discount*self.gae_lambda*(1.0 - self.buffer.get(ii)["terminal"].to(self.device))*gae
                 # gae = td_error + self.training_discount*self.gae_lambda*gae
 
+                td_error = self.buffer.get(ii)["reward"].to(self.device) + self.training_discount*next_value*(1.0 - self.buffer.get(ii)["terminal"].to(self.device)) - current_value.to(self.device)
+                gae = td_error + self.training_discount*self.gae_lambda*(1.0 - self.buffer.get(ii)["terminal"].to(self.device))*gae
 
-
-                # SEMI GOOD !!!
-                if self.buffer.get(ii)["terminal"]:
-                    gae = 0
-
-                gae = self.buffer.get(ii)["reward"].to(self.device) + self.training_discount*self.gae_lambda*gae \
-                            + self.training_discount*next_value - current_value.to(self.device)
+                
+                # gae = self.buffer.get(ii)["reward"].to(self.device) + self.training_discount*self.gae_lambda*gae \
+                #             + self.training_discount*next_value - current_value.to(self.device)
 
                 advantages.append(gae)
                 values.append(current_value)
@@ -286,7 +298,7 @@ class PPO():
         entropy_loss = -entropy.mean()
 
         # Criti Loss
-        critic_loss = F.mse_loss(values, returns_.unsqueeze(1))
+        critic_loss = F.mse_loss(values, returns_.detach())
 
         # Total Loss
         total_loss = actor_loss + self.entropy_coefficient*entropy_loss + self.value_coefficient*critic_loss
@@ -317,7 +329,7 @@ class PPO():
         advantages, returns = self.estimate_advantage()
 
         # Normalize Advantages
-        # advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+        advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
         
         # Train for Multiple epochs
         dataset_size = len(self.buffer)
@@ -330,9 +342,9 @@ class PPO():
                 end = start + min(self.batch_size, len(self.buffer))
                 batch_indices = indices[start:end]
 
-                batch_advantages = (advantages[batch_indices] - advantages[batch_indices].mean()) / (advantages[batch_indices].std() + 1e-8)
+                # batch_advantages = (advantages[batch_indices] - advantages[batch_indices].mean()) / (advantages[batch_indices].std() + 1e-8)
 
-                self.train_step(batch_indices, batch_advantages, returns[batch_indices])
+                self.train_step(batch_indices, advantages[batch_indices], returns[batch_indices])
 
         self.buffer.clear()
 
@@ -381,7 +393,7 @@ class PPO():
                     "reward"          : reward_,
                     "terminal"        : terminal_,
                     "logprob"         : logprob_,
-                    "value"           : value_
+                    # "value"           : value_
                 }
         
         # Convert to Torch Tensors
