@@ -16,6 +16,7 @@ import torch.nn             as nn
 import torch.nn.functional  as F
 import numpy                as np
 from   buffer               import RolloutBuffer
+from welford import Welford
 
 class MultiLayerPerceptron(nn.Module):
     def __init__(
@@ -177,11 +178,11 @@ class PPO():
                     self,
                     observation_channels_,
                     action_channels_,
-                    rollout_steps_         = 2048,
-                    batch_size_            = 64,
+                    rollout_steps_         = 4096,
+                    batch_size_            = 256,
                     number_of_epochs_      = 10,
                     actor_learning_rate_   = 3e-4,
-                    critic_learning_rate_  = 3e-4,
+                    critic_learning_rate_  = 1e-3,
                     training_discount_     = 0.99,
                     gae_lambda_            = 0.95,
                     clip_epsilon_          = 0.2,
@@ -215,49 +216,40 @@ class PPO():
         self.training_step          = 0
         self.device                 = torch.device('cpu')
 
+        self.normalizer = Welford()
+
+    def normalize_observation(self, o, update=True):
+        if update:
+            self.normalizer.add(o)
+
+        if np.isnan(self.normalizer.sample_variance).any() or (0 in self.normalizer.sample_variance):
+            return np.clip((o-self.normalizer.mean),-10,10)
+        else:
+            return np.clip((o-self.normalizer.mean)/np.sqrt(self.normalizer.sample_variance),-10,10)
+
     def estimate_advantage(self):
         gae = 0
         advantages = []
         values = []
 
         with torch.no_grad():
-            all_values = []
             for ii in range(len(self.buffer)):
-                value = self.critic(self.buffer.get(ii)["observation"].to(self.device))
-                all_values.append(value)
-                # all_values.append(self.buffer.get(ii)["value"])
+                values.append(self.critic(self.buffer.get(ii)["observation"].to(self.device)))
 
             for ii in reversed(range(len(self.buffer))):
+                current_value = values[ii]
+
                 if ii == len(self.buffer) - 1:
-                    # next_value = self.buffer.get(ii)["value"].to(self.device) * (1.0 - self.buffer.get(ii)["terminal"].to(self.device))
                     next_value = self.critic(self.buffer.get(ii)["next_observation"].to(self.device))
                 else:
-                    next_value = all_values[ii + 1].to(self.device)
-
-                current_value = all_values[ii]
-
+                    next_value = values[ii + 1].to(self.device)
                 
-
-                # Evaluate TD Error
-                # td_error = self.buffer.get(ii)["reward"].to(self.device) + self.training_discount*next_value*(1.0 - self.buffer.get(ii)["terminal"].to(self.device)) - current_value.to(self.device)
-                # td_error = self.buffer.get(ii)["reward"].to(self.device) + (self.training_discount*next_value) - current_value.to(self.device)
-
-                # GAE
-                # gae = td_error + self.training_discount*self.gae_lambda*(1.0 - self.buffer.get(ii)["terminal"].to(self.device))*gae
-                # gae = td_error + self.training_discount*self.gae_lambda*gae
-
                 td_error = self.buffer.get(ii)["reward"].to(self.device) + self.training_discount*next_value*(1.0 - self.buffer.get(ii)["terminal"].to(self.device)) - current_value.to(self.device)
                 gae = td_error + self.training_discount*self.gae_lambda*(1.0 - self.buffer.get(ii)["terminal"].to(self.device))*gae
 
-                
-                # gae = self.buffer.get(ii)["reward"].to(self.device) + self.training_discount*self.gae_lambda*gae \
-                #             + self.training_discount*next_value - current_value.to(self.device)
-
                 advantages.append(gae)
-                values.append(current_value)
 
             advantages.reverse()
-            values.reverse()
 
             advantages = torch.stack(advantages).type(torch.float).to(self.device)
             returns = advantages + torch.stack(values).type(torch.float).to(self.device)
@@ -282,10 +274,7 @@ class PPO():
         values = self.critic(data["observation"])
 
         # Compute Ratio for PPO
-        # ratio = torch.exp(logprobs-torch.clamp(data["logprob"],min=np.log(1e-5)))
-
         ratio = torch.exp(logprobs - data["logprob"].detach())
-        # ratio = torch.clamp(ratio, 0.0, 10.0)
 
         # Compute Surrogate Losses
         surr1 = ratio*advantages_
@@ -318,7 +307,7 @@ class PPO():
 
         return
 
-    def train(self, force):
+    def train(self):
         # Wait At Least Rollout Steps
         if len(self.buffer) < self.rollout_steps:
             return
@@ -341,8 +330,6 @@ class PPO():
             for start in range(0, dataset_size, min(self.batch_size, len(self.buffer))):
                 end = start + min(self.batch_size, len(self.buffer))
                 batch_indices = indices[start:end]
-
-                # batch_advantages = (advantages[batch_indices] - advantages[batch_indices].mean()) / (advantages[batch_indices].std() + 1e-8)
 
                 self.train_step(batch_indices, advantages[batch_indices], returns[batch_indices])
 
@@ -381,8 +368,7 @@ class PPO():
                     action_,
                     reward_,
                     terminal_,
-                    logprob_,
-                    value_
+                    logprob_
                 ):
         
         # Build-up Data Dictionary
@@ -392,8 +378,7 @@ class PPO():
                     "action"          : action_,
                     "reward"          : reward_,
                     "terminal"        : terminal_,
-                    "logprob"         : logprob_,
-                    # "value"           : value_
+                    "logprob"         : logprob_
                 }
         
         # Convert to Torch Tensors
@@ -414,10 +399,6 @@ class PPO():
             # Sample From Actor
             action, logprob = self.actor.sample(observation)
 
-            # Get Value Estimate
-            value = self.critic(observation)
-
         return  action .detach().cpu().numpy(), \
-                logprob.detach().cpu().numpy(), \
-                value  .detach().cpu().numpy(),
+                logprob.detach().cpu().numpy()
     

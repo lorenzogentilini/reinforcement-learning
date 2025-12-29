@@ -16,6 +16,7 @@ import torch.nn             as nn
 import torch.nn.functional  as F
 import numpy                as np
 from   buffer               import ReplayBuffer
+from welford import Welford
 
 class MultiLayerPerceptron(nn.Module):
     def __init__(
@@ -221,6 +222,17 @@ class SAC():
         self.realization_number  = realization_number_
         self.training_step       = 0
         self.device              = torch.device('cpu')
+
+        self.normalizer = Welford()
+
+    def normalize_observation(self, o, update=True):
+        if update:
+            self.normalizer.add(o)
+
+        if np.isnan(self.normalizer.sample_variance).any() or (0 in self.normalizer.sample_variance):
+            return np.clip((o-self.normalizer.mean),-10,10)
+        else:
+            return np.clip((o-self.normalizer.mean)/np.sqrt(self.normalizer.sample_variance),-10,10)
 
     def train_critic(self, data_):
         with torch.no_grad():
