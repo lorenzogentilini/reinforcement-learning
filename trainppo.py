@@ -77,9 +77,9 @@ if __name__ == "__main__":
 
             # Elaborate Observations
             agent.store ( \
-                            observation.squeeze(0),
-                            next_observation.squeeze(0),
-                            action.squeeze(0),
+                            observation,#.squeeze(0), # Needed Investigation !!!
+                            next_observation,#.squeeze(0),
+                            action,#.squeeze(0),
                             reward,
                             terminal or truncation,
                             logprob         
