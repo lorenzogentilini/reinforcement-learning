@@ -17,12 +17,13 @@ import gymnasium         as gym
 import numpy             as np
 import matplotlib.pyplot as plt
 from   sac               import SAC
+from   ppo               import PPO
 
 if __name__ == "__main__":
     # Train Parameters
     total_episodes     = 1000000
     environment_name   = "InvertedPendulum" # "InvertedPendulum" "InvertedDoublePendulum" "HalfCheetah" "Walker2d" "Humanoid"
-    environment_number = 1
+    environment_number = 10
     save_frequency     = 10
 
     # Initialize Environment
@@ -45,7 +46,8 @@ if __name__ == "__main__":
     print("Action Space Lower Bound:", environment.envs[0].action_space.low       )
 
     # Initialize RL Agent
-    agent = SAC (
+    # agent = SAC (
+    agent = PPO (
                     observation_channels_ = environment.envs[0].observation_space.shape[0],
                     action_channels_      = environment.envs[0].action_space.shape[0],
                     realization_number_   = environment_number
@@ -54,7 +56,7 @@ if __name__ == "__main__":
     # Load Petrained Weights (if Available)
     datapath = os.path.dirname(os.path.abspath(__file__)) + "/models/" + environment.envs[0].spec.id + "/" + type(agent).__name__
 
-    agent.load(datapath)
+    # agent.load(datapath)
 
     # Check for Device
     if torch.cuda.is_available():
@@ -72,17 +74,21 @@ if __name__ == "__main__":
     
     for episode in range(total_episodes):
         with torch.no_grad():
+            action, logprob, value = agent.action(observation)
+
             # Sample Randomly - Then Sample From Agent
-            if agent.istraining():
-                # Sample Action From Agent
-                action = agent.action(observation)
-            else:
-                # Sample Action Randomly
-                action = np.random.uniform(-1, 1, size = (environment_number, environment.envs[0].action_space.shape[0]))
+            # if agent.istraining():
+            #     # Sample Action From Agent
+            #     action = agent.action(observation)
+            # else:
+            #     # Sample Action Randomly
+            #     action = np.random.uniform(-1, 1, size = (environment_number, environment.envs[0].action_space.shape[0]))
 
             # Scale Action in Between Bounds
             scaled_action = action_lower_bound + 0.5*(1.0 + action)*(action_upper_bound - action_lower_bound)
             scaled_action = np.clip(scaled_action, action_lower_bound, action_upper_bound)
+
+            print(scaled_action)
 
             # Apply Action to the Environment
             next_observation, reward, terminal, truncation, _ = environment.step(scaled_action)
@@ -97,7 +103,9 @@ if __name__ == "__main__":
                                 action          [ii],
                                 reward          [ii],
                                 terminal        [ii] or \
-                                truncation      [ii]
+                                truncation      [ii],
+                                logprob      [ii],
+                                value      [ii]
                             )
                 
                 if terminal[ii] or truncation[ii]:

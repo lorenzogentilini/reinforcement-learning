@@ -283,13 +283,9 @@ class SAC():
             target_param.data.copy_(self.soft_tau*param.data + (1.0 - self.soft_tau)*target_param.data)
 
     def train(self):
-        total_actor_loss   = 0.0
-        total_critic_loss  = 0.0
-        total_entropy_loss = 0.0
-
         # Wait At Least Warmup Steps
         if len(self.buffer) < max(self.batch_size, self.warmup_steps):
-            return total_actor_loss, total_critic_loss, total_entropy_loss
+            return
         
         for _ in range(self.gradient_steps*self.realization_number):
             # Sample Batch From Replay Buffer
@@ -308,10 +304,10 @@ class SAC():
                 data[key] = data[key].to(self.device)
 
             # Update Critic
-            critic_loss = self.train_critic(data)
+            self.train_critic(data)
 
             # Update Actor
-            actor_loss, entropy_loss = self.train_actor(data)
+            self.train_actor(data)
 
             # Soft Update for Target Network
             self.update_target()
@@ -319,13 +315,7 @@ class SAC():
             # Refresh Training Step Number
             self.training_step = self.training_step + 1
             
-            total_actor_loss   += actor_loss
-            total_critic_loss  += critic_loss
-            total_entropy_loss += entropy_loss
-
-        return  total_actor_loss   / (self.gradient_steps*self.realization_number), \
-                total_critic_loss  / (self.gradient_steps*self.realization_number), \
-                total_entropy_loss / (self.gradient_steps*self.realization_number)
+        return
     
     def save(self, path_):
         if not os.path.exists(path_):
@@ -391,12 +381,12 @@ class SAC():
     def action(self, observation_):
         with torch.no_grad():
             # Convert Observation to Torch Tensor
-            observation = torch.from_numpy(observation_).type(torch.float).to(self.device).unsqueeze(0)
+            observation = torch.from_numpy(observation_).type(torch.float).to(self.device)
 
             # Sample From Actor
             action, _ = self.actor.sample(observation)
 
-        return action.squeeze(0).detach().cpu().numpy()
+        return action.detach().cpu().numpy()
     
     def istraining(self):
         return len(self.buffer) > max(self.batch_size, self.warmup_steps)
