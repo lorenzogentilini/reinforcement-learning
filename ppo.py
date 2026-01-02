@@ -15,9 +15,9 @@ import torch
 import torch.nn             as nn
 import torch.nn.functional  as F
 import numpy                as np
+from   registry             import agents
 from   buffer               import RolloutBuffer
-from welford import Welford
-from registry import agents
+from   welford              import Welford
 
 class MultiLayerPerceptron(nn.Module):
     def __init__(
@@ -30,11 +30,11 @@ class MultiLayerPerceptron(nn.Module):
                 ):
         super().__init__()
 
-        self_.layers      = nn.ModuleList()
+        self_.layers     = nn.ModuleList()
         current_channels = input_channels_
 
         for item in hidden_channels_:
-            self_.layers.append  ( \
+            self_.layers.append ( \
                                     nn.Sequential   ( \
                                                         nn.Linear(current_channels, item),
                                                         hidden_activation_()
@@ -43,7 +43,7 @@ class MultiLayerPerceptron(nn.Module):
             
             current_channels = item
 
-        self_.layers.append  ( \
+        self_.layers.append ( \
                                 nn.Sequential   ( \
                                                     nn.Linear(current_channels, output_channels_),
                                                     output_activation_()
@@ -68,8 +68,8 @@ class Actor(nn.Module):
                     self_,
                     observation_channels_,
                     action_channels_,
-                    hidden_channels_ = [256, 256],
-                    activation_      = nn.Tanh,
+                    hidden_channels_    = [256, 256],
+                    activation_         = nn.Tanh,
                     minimum_logstddev_  = -20,
                     maximum_logstddev_  =  2
                 ):
@@ -77,26 +77,25 @@ class Actor(nn.Module):
 
         self_.minimum_logstddev = minimum_logstddev_
         self_.maximum_logstddev = maximum_logstddev_
-        self_.mean_layer   = nn.Linear(hidden_channels_[-1], action_channels_)
-        self_.stddev_layer = nn.Linear(hidden_channels_[-1], action_channels_)
-        self_.layers       = MultiLayerPerceptron( \
-                                                    input_channels_    = observation_channels_,
-                                                    output_channels_   = hidden_channels_[-1],
-                                                    hidden_channels_   = hidden_channels_,
-                                                    hidden_activation_ = activation_,
-                                                    output_activation_ = nn.Identity
-                                                )
+        self_.mean_layer        = nn.Linear(hidden_channels_[-1], action_channels_)
+        self_.stddev_layer      = nn.Linear(hidden_channels_[-1], action_channels_)
+        self_.layers            = MultiLayerPerceptron  ( \
+                                                            input_channels_    = observation_channels_,
+                                                            output_channels_   = hidden_channels_[-1],
+                                                            hidden_channels_   = hidden_channels_,
+                                                            hidden_activation_ = activation_,
+                                                            output_activation_ = nn.Identity
+                                                        )
         
         self_.init()
 
     def init(self_):
         self_.layers.apply(self_.layers.weights_init_)
 
-        nn.init.orthogonal_(self_.mean_layer.weight, gain = 0.01)
-        nn.init.constant_  (self_.mean_layer.bias,   0.0)
-        
-        nn.init.uniform_(self_.stddev_layer.weight, -3e-3, 3e-3)
-        nn.init.uniform_(self_.stddev_layer.bias,   -3e-3, 3e-3)
+        nn.init.orthogonal_(self_.mean_layer  .weight, gain = 0.01)
+        nn.init.constant_  (self_.mean_layer  .bias,   0.0        )
+        nn.init.uniform_   (self_.stddev_layer.weight, -3e-3, 3e-3)
+        nn.init.uniform_   (self_.stddev_layer.bias,   -3e-3, 3e-3)
 
     def forward(self_, observation_):
         out    = self_.layers(observation_)
@@ -111,21 +110,26 @@ class Actor(nn.Module):
         
         return mean, stddev
     
-    def sample(self_, observation_):
+    def sample(self_, observation_, deterministic_ = False):
         mean, stddev = self_.forward(observation_)
         distribution = torch.distributions.Normal   ( \
                                                         mean,
                                                         stddev
                                                     )
+        
+        if deterministic_:
+            # Deterministic Case: Return the Mean
+            action   = torch.tanh(mean)
+            logprob  = None
+        else:
+            # Non-Deterministic Case: Sample From Normal Distribution
+            sample   = distribution.rsample()
+            logprob  = distribution.log_prob(value=sample)
 
-        # Sample Action
-        sample = distribution.rsample()
-        action = torch.tanh(sample)
-
-        # Compute LOG Probability
-        logprob  = distribution.log_prob(value=sample)
-        logprob -= torch.log  (1 - action.pow(2) + 1e-6)
-        logprob  = logprob.sum(1, keepdim=True)
+            # Apply Tanh Correction
+            action   = torch.tanh (sample)
+            logprob -= torch.log  (1 - action.pow(2) + 1e-6)
+            logprob  = logprob.sum(1, keepdim=True)
 
         return action, logprob
     
@@ -183,6 +187,7 @@ class PPO():
                     rollout_steps_         = 2048,
                     batch_size_            = 128,
                     number_of_epochs_      = 10,
+                    observation_clipping_  = 10.0,
                     actor_learning_rate_   = 3e-4,
                     critic_learning_rate_  = 3e-4,
                     training_discount_     = 0.99,
@@ -193,8 +198,6 @@ class PPO():
                     max_gradient_norm_     = 0.5
                 ):
         
-        self_.name = self_.__class__.__name__
-
         # Create Networks
         self_.actor  = Actor (observation_channels_, action_channels_)
         self_.critic = Critic(observation_channels_)
@@ -206,58 +209,84 @@ class PPO():
         # Rollout Buffer
         self_.buffer = RolloutBuffer()
 
-        # Keep Track of Useful Params
-        self_.rollout_steps          = rollout_steps_
-        self_.batch_size             = batch_size_
-        self_.number_of_epochs       = number_of_epochs_
-        self_.training_discount      = training_discount_
-        self_.gae_lambda             = gae_lambda_
-        self_.clip_epsilon           = clip_epsilon_
-        self_.entropy_coefficient    = entropy_coefficient_
-        self_.value_coefficient      = value_coefficient_
-        self_.max_gradient_norm      = max_gradient_norm_
-        self_.training_step          = 0
-        self_.device                 = torch.device('cpu')
-
+        # Observation Normalizer
         self_.normalizer = Welford()
 
-    def normalize(self_, o, update=True):
-        if update:
-            self_.normalizer.add(o)
+        # Keep Track of Useful Params
+        self_.name                  = self_.__class__.__name__
+        self_.rollout_steps         = rollout_steps_
+        self_.batch_size            = batch_size_
+        self_.number_of_epochs      = number_of_epochs_
+        self_.observation_clipping  = observation_clipping_
+        self_.training_discount     = training_discount_
+        self_.gae_lambda            = gae_lambda_
+        self_.clip_epsilon          = clip_epsilon_
+        self_.entropy_coefficient   = entropy_coefficient_
+        self_.value_coefficient     = value_coefficient_
+        self_.max_gradient_norm     = max_gradient_norm_
+        self_.training_step         = 0
+        self_.training              = True
+        self_.device                = torch.device('cpu')
 
-        max_value = 5
+    def train(self_):
+        # Put Networks in Training Mode
+        self_.actor .train()
+        self_.critic.train()
 
-        if np.isnan(self_.normalizer.sample_variance).any() or (0 in self_.normalizer.sample_variance):
-            return np.clip((o-self_.normalizer.mean),-max_value,max_value)
+        # Keep Track of Training Flag
+        self_.training = True
+
+    def eval(self_):
+        # Put Networks in Eval Mode
+        self_.actor .eval()
+        self_.critic.eval()
+
+        # Keep Track of Training Flag
+        self_.training = False 
+
+    def normalize(self_, observation_):
+        if self_.training:
+            self_.normalizer.add(observation_)
+
+        if np.isnan(self_.normalizer.sample_variance).any() or (0.0 in self_.normalizer.sample_variance):
+            return np.clip  ( \
+                                (observation_ - self_.normalizer.mean),
+                                -self_.observation_clipping,
+                                 self_.observation_clipping
+                            )
         else:
-            return np.clip((o-self_.normalizer.mean)/np.sqrt(self_.normalizer.sample_variance),-max_value,max_value)
+            return np.clip  ( \
+                                (observation_ - self_.normalizer.mean)/np.sqrt(self_.normalizer.sample_variance),
+                                -self_.observation_clipping,
+                                 self_.observation_clipping
+                            )
 
     def estimate_advantage(self_):
-        gae = 0
-        advantages = []
-        values = []
+        advantages    = []
+        values        = []
+        ga_estimation = 0.0
 
         with torch.no_grad():
             for ii in range(len(self_.buffer)):
-                values.append(self_.critic(self_.buffer.get(ii)["observation"].to(self_.device).unsqueeze(0)).squeeze(0))
+                values.append(self_.critic(self_.buffer.get(ii)["observation"].to(self_.device).unsqueeze(0)).squeeze(0).cpu())
 
             for ii in reversed(range(len(self_.buffer))):
                 current_value = values[ii]
 
                 if ii == len(self_.buffer) - 1:
-                    next_value = self_.critic(self_.buffer.get(ii)["next_observation"].to(self_.device).unsqueeze(0)).squeeze(0)
+                    next_value = self_.critic(self_.buffer.get(ii)["next_observation"].to(self_.device).unsqueeze(0)).squeeze(0).cpu()
                 else:
-                    next_value = values[ii + 1].to(self_.device)
+                    next_value = values[ii + 1]
                 
-                td_error = self_.buffer.get(ii)["reward"].to(self_.device) + self_.training_discount*next_value*(1.0 - self_.buffer.get(ii)["terminal"].to(self_.device)) - current_value.to(self_.device)
-                gae = td_error + self_.training_discount*self_.gae_lambda*(1.0 - self_.buffer.get(ii)["terminal"].to(self_.device))*gae
+                temporal_difference = self_.buffer.get(ii)["reward"] + self_.training_discount*next_value*(1.0 - self_.buffer.get(ii)["terminal"]) - current_value
+                ga_estimation       = temporal_difference + self_.training_discount*self_.gae_lambda*(1.0 - self_.buffer.get(ii)["terminal"])*ga_estimation
 
-                advantages.append(gae)
+                advantages.append(ga_estimation)
 
             advantages.reverse()
 
             advantages = torch.stack(advantages).type(torch.float).to(self_.device)
-            returns = advantages + torch.stack(values).type(torch.float).to(self_.device)
+            returns    = torch.stack(values    ).type(torch.float).to(self_.device) + advantages
 
         return advantages, returns
     
@@ -276,7 +305,7 @@ class PPO():
 
         # Evaluate Actions with Current Policy
         logprobs, entropy = self_.actor.evaluate(data["observation"], data["action"])
-        values = self_.critic(data["observation"])
+        values            = self_.critic(data["observation"])
 
         # Compute Ratio for PPO
         ratio = torch.exp(logprobs - data["logprob"].detach())
@@ -291,7 +320,7 @@ class PPO():
         # Entropy Loss
         entropy_loss = -entropy.mean()
 
-        # Criti Loss
+        # Critic Loss
         critic_loss = F.mse_loss(values, returns_.detach())
 
         # Total Loss
@@ -312,32 +341,30 @@ class PPO():
 
         return
 
-    def train(self_):
+    def update(self_):
         # Wait At Least Rollout Steps
         if len(self_.buffer) < self_.rollout_steps:
             return
         
-        print("TRAINING !!!")
-        
-        # Compute Adantages and Returs
+        # Compute Advantages and Returns
         advantages, returns = self_.estimate_advantage()
 
         # Normalize Advantages
-        advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+        advantages = (advantages - advantages.mean())/(advantages.std() + 1e-8)
         
-        # Train for Multiple epochs
-        dataset_size = len(self_.buffer)
+        # Train for Multiple Epochs
         indices = np.arange(len(self_.buffer))
 
         for _ in range(self_.number_of_epochs):
             np.random.shuffle(indices)
 
-            for start in range(0, dataset_size, min(self_.batch_size, len(self_.buffer))):
-                end = start + min(self_.batch_size, len(self_.buffer))
-                batch_indices = indices[start:end]
+            for start_index in range(0, len(self_.buffer), min(self_.batch_size, len(self_.buffer))):
+                end_index     = start_index + min(self_.batch_size, len(self_.buffer))
+                batch_indices = indices[start_index:end_index]
 
                 self_.train_step(batch_indices, advantages[batch_indices], returns[batch_indices])
 
+        # Clear the Buffer
         self_.buffer.clear()
 
         return
@@ -346,20 +373,34 @@ class PPO():
         if not os.path.exists(path_):
             os.makedirs(path_, exist_ok = True)
 
+        # Save Observation Normalization Data
+        self_.normalizer.save(path_)
+
+        # Save Network Data
         torch.save(self_.actor .state_dict(), path_ + "/ppoactor.pth" )
         torch.save(self_.critic.state_dict(), path_ + "/ppocritic.pth")
 
     def load(self_, path_):
         if os.path.exists(path_):
             try:
+                # Load Network Data
                 self_.actor .load_state_dict(torch.load(path_ + "/ppoactor.pth" , weights_only = True))
                 self_.critic.load_state_dict(torch.load(path_ + "/ppocritic.pth", weights_only = True))
-                print("Loaded Weights From", path_)
+
+                # Load Normalization Data
+                self_.normalizer.load(path_)
+
+                print("[PPO]: Loaded Weights From", path_)
 
             except:
+                # Init Network
                 self_.actor .init()
                 self_.critic.init()
-                print("Unable to Load Weights From", path_)
+
+                # Init Normalizer
+                self_.normalizer.reset()
+
+                print("[PPO]: Unable to Load Weights From", path_)
 
     def to(self_, device_):
         self_.device = device_
@@ -373,17 +414,17 @@ class PPO():
                     next_observation_,
                     reward_,
                     terminal_,
-                    logprob_
+                    info_
                 ):
         
         # Build-up Data Dictionary
         data =  {
                     "observation"     : observation_,
-                    "next_observation": next_observation_,
                     "action"          : action_,
+                    "next_observation": next_observation_,
                     "reward"          : reward_,
                     "terminal"        : terminal_,
-                    "logprob"         : logprob_
+                    "logprob"         : info_
                 }
         
         # Convert to Torch Tensors
@@ -393,7 +434,7 @@ class PPO():
             else:
                 data[key] = torch.Tensor([value]).type(torch.float)
 
-        # Store Data Into Replay Buffer
+        # Store Data Into Rollout Buffer
         self_.buffer.add(data)
 
     def action(self_, observation_):
@@ -402,8 +443,7 @@ class PPO():
             observation = torch.from_numpy(observation_).type(torch.float).to(self_.device).unsqueeze(0)
 
             # Sample From Actor
-            action, logprob = self_.actor.sample(observation)
+            action, logprob = self_.actor.sample(observation, deterministic_ = not self_.training)
 
         return  action .squeeze(0).detach().cpu().numpy(), \
                 logprob.squeeze(0).detach().cpu().numpy()
-    

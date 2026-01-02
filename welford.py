@@ -11,6 +11,7 @@ sys.path.append ( \
                                     )[0]
                 )
 
+import pickle
 import numpy as np
 
 class Welford:
@@ -20,6 +21,12 @@ class Welford:
         self_.m     = None
         self_.s     = None
 
+    def reset(self_):
+        self_.count = 0
+        self_.shape = None
+        self_.m     = None
+        self_.s     = None
+        
     @property
     def mean(self_):
         return self_.m
@@ -31,6 +38,26 @@ class Welford:
     @property
     def population_variance(self_):
         return self_.getvar(index_ = 0)
+    
+    def load(self_, path_):
+        if os.path.exists(path_):
+            data        = pickle.load(open(path_ + "/welford.pkl", "rb"))
+            self_.shape = data["shape"]
+            self_.m     = data["m"    ]
+            self_.s     = data["s"    ]
+
+    def save(self_, path_):
+        if not os.path.exists(path_):
+            os.makedirs(path_, exist_ok = True)
+
+        pickle.dump ( \
+                        { \
+                            "shape": self_.shape,
+                            "m"    : self_.m,
+                            "s"    : self_.s
+                        },
+                        open(path_ + "/welford.pkl", "wb")
+                    )
 
     def add(self_, element_):
         if self_.shape is None:

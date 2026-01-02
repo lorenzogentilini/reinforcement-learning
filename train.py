@@ -19,15 +19,22 @@ from   ppo         import PPO
 from   sac         import SAC
 
 if __name__ == "__main__":
-    # Print Available Environments
-    all()
-
     # Read Config
     cfgpath = os.path.dirname(os.path.abspath(__file__)) + "/cfg.yaml"
     config  = yaml.safe_load(open(cfgpath))
 
     # Build Up Environment
     environment = make(config["environment"])
+
+    if environment is None:
+        print("[Trainer]: Environment Not Available")
+        print("[Trainer]: Here a List of Currently Implemented Environments")
+
+        # Print Available Environments
+        printall()
+
+        # Exit Training
+        exit()
 
     # Build Up Agent
     agent = agents.build( \
@@ -47,6 +54,9 @@ if __name__ == "__main__":
     # Check for Device
     if torch.cuda.is_available():
         agent.to(torch.device('cuda'))
+
+    # Put Agent in Training Mode
+    agent.train()
 
     for episode in range(config["total_episodes"]):
         # Reset Environment
@@ -77,7 +87,7 @@ if __name__ == "__main__":
                             )
             
             # Perform a Training Iteration
-            agent.train()
+            agent.update()
 
             # Refresh Observation
             observation = data["next_observation"]

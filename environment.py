@@ -25,7 +25,7 @@ from   gymnasium         import envs
 from   mujoco_playground import registry
 from   jax               import numpy as jnp
 
-def all():
+def printall():
     print("Available Environments ************************************ \n")
 
     print("** Gymnasium Environments ** ")
@@ -46,7 +46,7 @@ def make(name_):
     elif name_ in registry.ALL_ENVS:
         return PlaygroundEnvironment(name_)
     else:
-        print("Environment Not Implemented Yet")
+        print("[Environment]: Environment", name_, "Not Implemented Yet")
         return None
 
 @environments.add

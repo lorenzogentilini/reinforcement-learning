@@ -8,11 +8,11 @@ class ReplayBuffer():
     def add(self_, dict_):
         self_.buffer.append(dict_)
 
-        if len(self_.buffer) > self_.size:
+        if len(self_.buffer) >= self_.size:
             self_.buffer.pop(0)
 
     def sample(self_, size_):
-        return random.sample(self_.buffer, size_)
+        return random.sample(self_.buffer, min(size_, len(self_.buffer)))
     
     def __len__(self_):
         return len(self_.buffer)

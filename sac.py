@@ -15,9 +15,9 @@ import torch
 import torch.nn             as nn
 import torch.nn.functional  as F
 import numpy                as np
+from   registry             import agents
 from   buffer               import ReplayBuffer
-from welford import Welford
-from registry import agents
+from   welford              import Welford
 
 class MultiLayerPerceptron(nn.Module):
     def __init__(
@@ -30,11 +30,11 @@ class MultiLayerPerceptron(nn.Module):
                 ):
         super().__init__()
 
-        self_.layers      = nn.ModuleList()
+        self_.layers     = nn.ModuleList()
         current_channels = input_channels_
 
         for item in hidden_channels_:
-            self_.layers.append  ( \
+            self_.layers.append ( \
                                     nn.Sequential   ( \
                                                         nn.Linear(current_channels, item),
                                                         hidden_activation_()
@@ -43,7 +43,7 @@ class MultiLayerPerceptron(nn.Module):
             
             current_channels = item
 
-        self_.layers.append  ( \
+        self_.layers.append ( \
                                 nn.Sequential   ( \
                                                     nn.Linear(current_channels, output_channels_),
                                                     output_activation_()
@@ -95,15 +95,15 @@ class Actor(nn.Module):
             nn.init.uniform_(module_.bias,   -3e-3, 3e-3)
 
     def forward(self_, observation_):
-        out    = self_.layers    (observation_)
+        out    = self_.layers(observation_)
         mean   = self_.mean_layer(out)
-        stddev = torch.exp      ( \
-                                    torch.clamp ( \
-                                                    self_.stddev_layer(out),
-                                                    min = self_.minimum_logstddev,
-                                                    max = self_.maximum_logstddev
-                                                )
-                                )
+        stddev = torch.exp  ( \
+                                torch.clamp ( \
+                                                self_.stddev_layer(out),
+                                                min = self_.minimum_logstddev,
+                                                max = self_.maximum_logstddev
+                                            )
+                            )
         
         return mean, stddev
     
@@ -174,6 +174,7 @@ class SAC():
                     batch_size_            = 256,
                     replay_buffer_size_    = int(1e6),
                     warmup_steps_          = int(1e3),
+                    observation_clipping_  = 10.0,
                     actor_learning_rate_   = 1e-4,
                     critic_learning_rate_  = 1e-4,
                     entropy_learning_rate_ = 1e-4,
@@ -182,19 +183,18 @@ class SAC():
                     entropy_               = 0.2,
                     reward_scale_          = 1.0,
                     gradient_steps_        = 1,
-                    realization_number_    = 1,
                     entropy_tuning_        = True
                 ):
-        
-
-        self_.name = self_.__class__.__name__
-        self_.action_channels = action_channels_
-        self_.observation_channels = observation_channels_
 
         # Create Networks
         self_.actor  = Actor (observation_channels_, action_channels_)
         self_.critic = Critic(observation_channels_, action_channels_)
         self_.target = Critic(observation_channels_, action_channels_)
+
+        # Put Networks in Training Mode
+        self_.actor .train()
+        self_.critic.train()
+        self_.target.train()
 
         # Initialize Target & Critic With Same Weights
         self_.target.load_state_dict(self_.critic.state_dict())
@@ -218,30 +218,60 @@ class SAC():
         # Replay Buffer
         self_.buffer = ReplayBuffer(size_ = replay_buffer_size_)
 
-        # Keep Track of Useful Params
-        self_.warmup_steps        = warmup_steps_*realization_number_
-        self_.batch_size          = batch_size_
-        self_.training_discount   = training_discount_
-        self_.entropy_tuning      = entropy_tuning_
-        self_.soft_tau            = soft_tau_
-        self_.reward_scale        = reward_scale_
-        self_.gradient_steps      = gradient_steps_
-        self_.realization_number  = realization_number_
-        self_.training_step       = 0
-        self_.device              = torch.device('cpu')
-
+        # Observation Normalizer
         self_.normalizer = Welford()
 
-    def normalize(self_, o, update=True):
-        if update:
-            self_.normalizer.add(o)
+        # Keep Track of Useful Params
+        self_.name                 = self_.__class__.__name__
+        self_.action_channels      = action_channels_
+        self_.observation_channels = observation_channels_
+        self_.observation_clipping = observation_clipping_
+        self_.warmup_steps         = warmup_steps_
+        self_.batch_size           = batch_size_
+        self_.training_discount    = training_discount_
+        self_.entropy_tuning       = entropy_tuning_
+        self_.soft_tau             = soft_tau_
+        self_.reward_scale         = reward_scale_
+        self_.gradient_steps       = gradient_steps_
+        self_.training             = True
+        self_.device               = torch.device('cpu')
 
-        if np.isnan(self_.normalizer.sample_variance).any() or (0 in self_.normalizer.sample_variance):
-            return np.clip((o-self_.normalizer.mean),-10,10)
+    def train(self_):
+        # Put Networks in Training Mode
+        self_.actor .train()
+        self_.critic.train()
+        self_.target.train()
+
+        # Keep Track of Training Flag
+        self_.training = True
+
+    def eval(self_):
+        # Put Networks in Eval Mode
+        self_.actor .eval()
+        self_.critic.eval()
+        self_.target.eval()
+
+        # Keep Track of Training Flag
+        self_.training = False 
+
+    def normalize(self_, observation_):
+        if self_.training:
+            self_.normalizer.add(observation_)
+
+        if np.isnan(self_.normalizer.sample_variance).any() or (0.0 in self_.normalizer.sample_variance):
+            return np.clip  ( \
+                                (observation_ - self_.normalizer.mean),
+                                -self_.observation_clipping,
+                                 self_.observation_clipping
+                            )
         else:
-            return np.clip((o-self_.normalizer.mean)/np.sqrt(self_.normalizer.sample_variance),-10,10)
+            return np.clip  ( \
+                                (observation_ - self_.normalizer.mean)/np.sqrt(self_.normalizer.sample_variance),
+                                -self_.observation_clipping,
+                                 self_.observation_clipping
+                            )
 
-    def train_critic(self_, data_):
+    def update_critic(self_, data_):
         with torch.no_grad():
             # Sample Next Action From Policy
             next_action, next_logprob = self_.actor.sample(data_["next_observation"])
@@ -265,7 +295,7 @@ class SAC():
 
         return critic_loss
 
-    def train_actor(self_, data_):
+    def update_actor(self_, data_):
         # Sample Action From Current Policy
         action, logprob = self_.actor.sample(data_["observation"])
 
@@ -301,12 +331,12 @@ class SAC():
         for target_param, param in zip(self_.target.parameters(), self_.critic.parameters()):
             target_param.data.copy_(self_.soft_tau*param.data + (1.0 - self_.soft_tau)*target_param.data)
 
-    def train(self_):
+    def update(self_):
         # Wait At Least Warmup Steps
         if len(self_.buffer) < max(self_.batch_size, self_.warmup_steps):
             return
         
-        for _ in range(self_.gradient_steps*self_.realization_number):
+        for _ in range(self_.gradient_steps):
             # Sample Batch From Replay Buffer
             sample = self_.buffer.sample(self_.batch_size)
 
@@ -323,23 +353,24 @@ class SAC():
                 data[key] = data[key].to(self_.device)
 
             # Update Critic
-            self_.train_critic(data)
+            self_.update_critic(data)
 
             # Update Actor
-            self_.train_actor(data)
+            self_.update_actor(data)
 
             # Soft Update for Target Network
             self_.update_target()
 
-            # Refresh Training Step Number
-            self_.training_step = self_.training_step + 1
-            
         return
     
     def save(self_, path_):
         if not os.path.exists(path_):
             os.makedirs(path_, exist_ok = True)
 
+        # Save Observation Normalization Data
+        self_.normalizer.save(path_)
+
+        # Save Network Data
         torch.save(self_.actor .state_dict(), path_ + "/sacactor.pth" )
         torch.save(self_.critic.state_dict(), path_ + "/saccritic.pth")
         torch.save(self_.target.state_dict(), path_ + "/sactarget.pth")
@@ -347,16 +378,26 @@ class SAC():
     def load(self_, path_):
         if os.path.exists(path_):
             try:
+                # Load Network Data
                 self_.actor .load_state_dict(torch.load(path_ + "/sacactor.pth" , weights_only = True))
                 self_.critic.load_state_dict(torch.load(path_ + "/saccritic.pth", weights_only = True))
                 self_.target.load_state_dict(torch.load(path_ + "/sactarget.pth", weights_only = True))
-                print("Loaded Weights From", path_)
+
+                # Load Normalization Data
+                self_.normalizer.load(path_)
+
+                print("[SAC]: Loaded Weights From", path_)
 
             except:
+                # Init Network
                 self_.actor .apply(self_.actor .weights_init_)
                 self_.critic.apply(self_.critic.weights_init_)
                 self_.target.apply(self_.target.weights_init_)
-                print("Unable to Load Weights From", path_)
+
+                # Init Normalizer
+                self_.normalizer.reset()
+
+                print("[SAC]: Unable to Load Weights From", path_)
 
     def to(self_, device_):
         self_.device = device_
@@ -382,8 +423,8 @@ class SAC():
         # Build-up Data Dictionary
         data =  {
                     "observation"     : observation_,
-                    "next_observation": next_observation_,
                     "action"          : action_,
+                    "next_observation": next_observation_,
                     "reward"          : reward_,
                     "terminal"        : terminal_
                 }
@@ -399,20 +440,17 @@ class SAC():
         self_.buffer.add(data)
 
     def action(self_, observation_):
-        if self_.istraining():
+        if self_.training and (len(self_.buffer) < max(self_.batch_size, self_.warmup_steps)):
+            # Sample Action Randomly
+            action = np.random.uniform(-1, 1, size = (self_.action_channels))
+
+            return action, None
+        else:
             with torch.no_grad():
                 # Convert Observation to Torch Tensor
                 observation = torch.from_numpy(observation_).type(torch.float).to(self_.device).unsqueeze(0)
 
                 # Sample From Actor
-                action, _ = self_.actor.sample(observation)
+                action, _ = self_.actor.sample(observation, deterministic_ = not self_.training)
 
             return action.squeeze(0).detach().cpu().numpy(), None
-        else:
-            # Sample Action Randomly
-            action = np.random.uniform(-1, 1, size = (self_.action_channels))
-
-            return action, None
-
-    def istraining(self_):
-        return len(self_.buffer) > max(self_.batch_size, self_.warmup_steps)
