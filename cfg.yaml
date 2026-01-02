@@ -1,0 +1,5 @@
+agent:           "SAC"
+environment:     "HumanoidWalk"
+total_episodes:  100000
+save_frequency:  20
+load_pretrained: False

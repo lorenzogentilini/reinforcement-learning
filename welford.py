@@ -1,47 +1,59 @@
+#!/usr/bin/env python3
+
+import signal as sg
+sg.signal(sg.SIGINT, sg.SIG_DFL)
+
+import os
+import sys
+sys.path.append ( \
+                    os.path.split   ( \
+                                        os.path.dirname(sys.path[0])
+                                    )[0]
+                )
+
 import numpy as np
 
 class Welford:
-    def __init__(self):
-        self.count = 0
-        self.shape = None
-        self.m     = None
-        self.s     = None
+    def __init__(self_):
+        self_.count = 0
+        self_.shape = None
+        self_.m     = None
+        self_.s     = None
 
     @property
-    def mean(self):
-        return self.m
+    def mean(self_):
+        return self_.m
 
     @property
-    def sample_variance(self):
-        return self.getvar(index_ = 1)
+    def sample_variance(self_):
+        return self_.getvar(index_ = 1)
 
     @property
-    def population_variance(self):
-        return self.getvar(index_ = 0)
+    def population_variance(self_):
+        return self_.getvar(index_ = 0)
 
-    def add(self, element_):
-        if self.shape is None:
+    def add(self_, element_):
+        if self_.shape is None:
             # Initialize If Not Yet
-            self.shape = element_.shape
-            self.m     = np.zeros(element_.shape)
-            self.s     = np.zeros(element_.shape)
+            self_.shape = element_.shape
+            self_.m     = np.zeros(element_.shape)
+            self_.s     = np.zeros(element_.shape)
         else:
             # Argument Check if Already Initialized
-            assert element_.shape == self.shape
+            assert element_.shape == self_.shape
 
         # Welford Algorithm
-        self.count += 1
+        self_.count += 1
 
-        delta   = element_ - self.m
-        self.m += delta/(self.count)
-        self.s += delta*(element_ - self.m)
+        delta   = element_ - self_.m
+        self_.m += delta/(self_.count)
+        self_.s += delta*(element_ - self_.m)
 
-    def getvar(self, index_):
-        if self.count <= 0:
+    def getvar(self_, index_):
+        if self_.count <= 0:
             return None
         
-        if self.count <= index_:
-            return np.full(self.shape, np.nan)
+        if self_.count <= index_:
+            return np.full(self_.shape, np.nan)
         else:
-            return self.s/(self.count - index_)
-        
+            return self_.s/(self_.count - index_)
