@@ -37,12 +37,15 @@ if __name__ == "__main__":
         exit()
 
     # Build Up Agent
+    config['agent']['params'].update( \
+                                        { \
+                                            "observation_channels_": environment.observation_size,
+                                            "action_channels_"     : environment.action_size
+                                        }
+                                    )
     agent = agents.build( \
-                            config['agent'],
-                            { \
-                                "observation_channels_": environment.observation_size,
-                                "action_channels_"     : environment.action_size
-                            }
+                            config['agent']['type'  ],
+                            config['agent']['params']
                         )
 
     # Load Petrained Weights

@@ -1,5 +1,45 @@
-agent:           "SAC"
-environment:     "HumanoidWalk"
-total_episodes:  100000
+environment:     "CheetahRun"
+total_episodes:  10000
 save_frequency:  20
 load_pretrained: False
+
+agent:
+   {
+      type: "SAC",
+      params:
+         {
+            batch_size_            : 256,
+            replay_buffer_size_    : 1000000,
+            warmup_steps_          : 5000,
+            observation_clipping_  : 10.0,
+            actor_learning_rate_   : 0.0003,
+            critic_learning_rate_  : 0.0003,
+            entropy_learning_rate_ : 0.0003,
+            training_discount_     : 0.99,
+            soft_tau_              : 0.005,
+            entropy_               : 0.2,
+            reward_scale_          : 1.0,
+            gradient_steps_        : 1,
+            entropy_tuning_        : True
+         }
+   }
+
+# agent:
+#    {
+#       type: "PPO",
+#       params:
+#          {
+#             rollout_steps_         : 2048,
+#             batch_size_            : 128,
+#             number_of_epochs_      : 10,
+#             observation_clipping_  : 10.0,
+#             actor_learning_rate_   : 0.0003,
+#             critic_learning_rate_  : 0.0003,
+#             training_discount_     : 0.99,
+#             gae_lambda_            : 0.95,
+#             clip_epsilon_          : 0.2,
+#             entropy_coefficient_   : 0.01,
+#             value_coefficient_     : 0.5,
+#             max_gradient_norm_     : 0.5
+#          }
+#    }
