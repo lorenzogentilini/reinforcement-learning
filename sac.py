@@ -209,9 +209,8 @@ class SAC():
         # Care About Entropy Tuning
         if entropy_tuning_:
             self_.target_entropy    = -action_channels_
-            self_.logentropy        = torch.zeros(1, requires_grad=True)
-            self_.entropy           = self_.logentropy.exp()
-            self_.entropy_optimizer = torch.optim.Adam([self_.logentropy], lr = entropy_learning_rate_)
+            self_.entropy           = torch.tensor(entropy_, requires_grad=True)
+            self_.entropy_optimizer = torch.optim.Adam([self_.entropy], lr = entropy_learning_rate_)
         else:
             self_.entropy = entropy_
 
@@ -315,15 +314,12 @@ class SAC():
         entropy_loss = 0.0
 
         if self_.entropy_tuning:
-            entropy_loss = (-self_.logentropy*(logprob + self_.target_entropy).detach()).mean()
+            entropy_loss = (-self_.entropy*(logprob + self_.target_entropy).detach()).mean()
 
             # Optimize Entropy
             self_.entropy_optimizer.zero_grad()
             entropy_loss.backward()
             self_.entropy_optimizer.step()
-
-            # Update Entropy Value
-            self_.entropy = self_.logentropy.exp()
 
         return actor_loss, entropy_loss
 
@@ -407,8 +403,7 @@ class SAC():
         self_.loss   = self_.loss  .to(device_)
 
         if self_.entropy_tuning:
-            self_.logentropy = self_.logentropy.to(device_)
-            self_.entropy    = self_.entropy   .to(device_)
+            self_.entropy = self_.entropy.to(device_)
 
     def store   (
                     self_,
