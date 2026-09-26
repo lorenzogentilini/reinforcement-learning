@@ -57,6 +57,8 @@ if __name__ == "__main__":
     # Check for Device
     if torch.cuda.is_available():
         agent.to(torch.device('cuda'))
+    elif torch.backends.mps.is_available():
+        agent.to(torch.device('mps'))
 
     # Put Agent in Training Mode
     agent.train()
@@ -108,5 +110,5 @@ if __name__ == "__main__":
             # Save Agent Data
             agent.save(datapath)
             
-            # Render Environment & Save Reward Plot
-            environment.render(datapath)
+            # Save Reward Plot
+            environment.plot(datapath)

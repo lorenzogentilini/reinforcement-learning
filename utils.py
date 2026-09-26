@@ -12,17 +12,17 @@ sys.path.append ( \
                 )
 
 class AverageMeter():
-	def __init__(self_):
-		self_.reset()
+	def __init__(self):
+		self.reset()
 
-	def reset(self_):
-		self_.value   = 0
-		self_.average = 0
-		self_.total   = 0
-		self_.count   = 0
+	def reset(self):
+		self.value   = 0
+		self.average = 0
+		self.total   = 0
+		self.count   = 0
 
-	def update(self_, value_, w_ = 1):
-		self_.value   = value_
-		self_.total  += value_*w_
-		self_.count  += w_
-		self_.average = self_.total/self_.count
+	def update(self, value_, w_ = 1):
+		self.value   = value_
+		self.total  += value_*w_
+		self.count  += w_
+		self.average = self.total/self.count

@@ -1,7 +1,7 @@
-environment:     "CheetahRun"
+environment:     "RaceCar"
 total_episodes:  10000
 save_frequency:  20
-load_pretrained: False
+load_pretrained: True
 
 agent:
    {
@@ -10,8 +10,8 @@ agent:
          {
             batch_size_            : 256,
             replay_buffer_size_    : 1000000,
-            warmup_steps_          : 5000,
-            observation_clipping_  : 10.0,
+            warmup_steps_          : 1000,
+            observation_clipping_  : 1.0,
             actor_learning_rate_   : 0.0003,
             critic_learning_rate_  : 0.0003,
             entropy_learning_rate_ : 0.0003,

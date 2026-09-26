@@ -12,28 +12,28 @@ sys.path.append ( \
                 )
 
 class Registry(object):
-    def __init__(self_, name_):
-        self_.name       = name_
-        self_.dictionary = dict()
+    def __init__(self, name_):
+        self.name       = name_
+        self.dictionary = dict()
 
-    def add(self_, module_):
-        if module_.__name__ in self_.dictionary:
-            raise KeyError('{} Already Registered in {}'.format(module_.__name__, self_.name))
+    def add(self, module_):
+        if module_.__name__ in self.dictionary:
+            raise KeyError('{} Already Registered in {}'.format(module_.__name__, self.name))
         
         # Add New Module to Dictionary
-        self_.dictionary[module_.__name__] = module_
+        self.dictionary[module_.__name__] = module_
 
         return module_
 
-    def build(self_, module_, config_ = {}):
+    def build(self, module_, config_ = {}):
         arguments = config_.copy()
 
         if isinstance(module_, str):
-            if module_ not in self_.dictionary:
-                raise KeyError('{} Not in the {} Registry'.format(module_, self_.name))
+            if module_ not in self.dictionary:
+                raise KeyError('{} Not in the {} Registry'.format(module_, self.name))
             
             # Everything OK - Return the Module
-            return self_.dictionary[module_](**arguments)
+            return self.dictionary[module_](**arguments)
         else:
             raise TypeError('Module Must Be a String')
 

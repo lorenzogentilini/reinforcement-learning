@@ -15,72 +15,74 @@ import pickle
 import numpy as np
 
 class Welford:
-    def __init__(self_):
-        self_.count = 0
-        self_.shape = None
-        self_.m     = None
-        self_.s     = None
+    def __init__(self):
+        self.count = 0
+        self.shape = None
+        self.m     = None
+        self.s     = None
 
-    def reset(self_):
-        self_.count = 0
-        self_.shape = None
-        self_.m     = None
-        self_.s     = None
+    def reset(self):
+        self.count = 0
+        self.shape = None
+        self.m     = None
+        self.s     = None
         
     @property
-    def mean(self_):
-        return self_.m
+    def mean(self):
+        return self.m
 
     @property
-    def sample_variance(self_):
-        return self_.getvar(index_ = 1)
+    def sample_variance(self):
+        return self.getvar(index_ = 1)
 
     @property
-    def population_variance(self_):
-        return self_.getvar(index_ = 0)
+    def population_variance(self):
+        return self.getvar(index_ = 0)
     
-    def load(self_, path_):
+    def load(self, path_):
         if os.path.exists(path_):
-            data        = pickle.load(open(path_ + "/welford.pkl", "rb"))
-            self_.shape = data["shape"]
-            self_.m     = data["m"    ]
-            self_.s     = data["s"    ]
+            data       = pickle.load(open(path_ + "/welford.pkl", "rb"))
+            self.shape = data["shape"]
+            self.count = data["count"]
+            self.m     = data["m"    ]
+            self.s     = data["s"    ]
 
-    def save(self_, path_):
+    def save(self, path_):
         if not os.path.exists(path_):
             os.makedirs(path_, exist_ok = True)
 
         pickle.dump ( \
                         { \
-                            "shape": self_.shape,
-                            "m"    : self_.m,
-                            "s"    : self_.s
+                            "shape": self.shape,
+                            "count": self.count,
+                            "m"    : self.m,
+                            "s"    : self.s
                         },
                         open(path_ + "/welford.pkl", "wb")
                     )
 
-    def add(self_, element_):
-        if self_.shape is None:
+    def add(self, element_):
+        if self.shape is None:
             # Initialize If Not Yet
-            self_.shape = element_.shape
-            self_.m     = np.zeros(element_.shape)
-            self_.s     = np.zeros(element_.shape)
+            self.shape = element_.shape
+            self.m     = np.zeros(element_.shape)
+            self.s     = np.zeros(element_.shape)
         else:
             # Argument Check if Already Initialized
-            assert element_.shape == self_.shape
+            assert element_.shape == self.shape
 
         # Welford Algorithm
-        self_.count += 1
+        self.count += 1
 
-        delta   = element_ - self_.m
-        self_.m += delta/(self_.count)
-        self_.s += delta*(element_ - self_.m)
+        delta   = element_ - self.m
+        self.m += delta/(self.count)
+        self.s += delta*(element_ - self.m)
 
-    def getvar(self_, index_):
-        if self_.count <= 0:
+    def getvar(self, index_):
+        if self.count <= 0:
             return None
         
-        if self_.count <= index_:
-            return np.full(self_.shape, np.nan)
+        if self.count <= index_:
+            return np.full(self.shape, np.nan)
         else:
-            return self_.s/(self_.count - index_)
+            return self.s/(self.count - index_)
