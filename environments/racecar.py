@@ -1,5 +1,6 @@
 import os
 import json
+import copy
 import pygame
 import numpy             as np
 import matplotlib.pyplot as plt
@@ -111,7 +112,7 @@ class RaceCar():
                             "track_width"       : 12.0,
                             "rays"              : 50,
                             "fov"               : np.pi,
-                            "range"             : 30.0,
+                            "range"             : 80.0,
                             "speed"             : 100,
                             "acceleration"      : 10,
                             "steering"          : 0.5,
@@ -121,7 +122,8 @@ class RaceCar():
                             "maximum_steps"     : 2000,
                             "render_zoom"       : 4.0,
                             "render_size"       : 800,
-                            "render_fps"        : 30
+                            "render_fps"        : 30,
+                            "history"           : 1000
                         }
                 ):
         
@@ -135,8 +137,10 @@ class RaceCar():
         self.state            = np.zeros((5))
         self.steps            = 0
         self.progress         = 0
+        self.cumulator        = 0
         self.averager         = AverageMeter()
         self.total_rewards    = []
+        self.history          = []
 
         self.params["steering_rate"] = 2*self.params["steering"]/self.params["lock_to_lock_time"]
 
@@ -178,6 +182,8 @@ class RaceCar():
         self.state      = np.zeros((5))
         self.state[0:3] = self.track.start_pose()
         self.progress   = self.track.progress(self.state[0:2])
+        self.cumulator  = 0
+        self.history    = []
 
         return self.observation()
 
@@ -204,6 +210,10 @@ class RaceCar():
         self.state    = self.state + (k1 + 2*k2 + 2*k3 + k4)*self.params["dt"]/6.0
         self.state[3] = np.clip(self.state[3], -self.params["speed"],    self.params["speed"])
         self.state[4] = np.clip(self.state[4], -self.params["steering"], self.params["steering"])
+        self.history.append(copy.deepcopy(self.state))
+
+        if len(self.history) > self.params["history"]:
+            self.history.pop()
 
         self.steps += 1
 
@@ -212,16 +222,24 @@ class RaceCar():
         progress = self.track.progress(self.state[0:2])
 
         # Detect Lap Completion
-        delta_progress = progress - self.progress
-        self.progress  = progress
+        delta_progress  = progress - self.progress
+        self.progress   = progress
+        self.cumulator += delta_progress
 
         if delta_progress > self.track.total_length/2.0:
             delta_progress -= self.track.total_length
         elif delta_progress < -self.track.total_length/2.0:
             delta_progress += self.track.total_length
 
+            # Lap Done
+            if self.cumulator > self.track.total_length/2.0:
+                print("[RaceCar]: Lap Completed in", self.steps*self.params["dt"], "Seconds")
+
+                self.steps     = 0
+                self.cumulator = 0
+
         # Detect Offtrack
-        is_car_offtrack = abs(offset) > (self.params["track_width"]/2.0)
+        is_car_offtrack = abs(offset) > (self.params["track_width"]/2.0 - self.params["width"]/2.0)
 
         # Compute Reward
         terminal = self.steps >= self.params["maximum_steps"]
@@ -256,7 +274,7 @@ class RaceCar():
         print("[RaceCar]: Action Space Size\t",      self.action_size     )
 
     def render(self):
-        surface = pygame.Surface((self.params["render_size"], self.params["render_size"]))
+        surface = pygame.Surface((self.params["render_size"], self.params["render_size"]), pygame.SRCALPHA)
         surface.fill((30, 30, 30))
  
         def convert_to_screen(point_):
@@ -294,6 +312,14 @@ class RaceCar():
         # Draw Car Point
         pygame.draw.circle(surface, (255, 0, 0), convert_to_screen(self.state[0:2]), 5)
 
+        # Draw Car History Position
+        if len(self.history) > 1:
+            for ii in range(1, len(self.history)):
+                parameter = min(abs(self.history[ii][3])/self.params["speed"], 1.0)
+                color     = (int(255*parameter), 0, int(255*(1 - parameter)))
+
+                pygame.draw.line(surface, color, convert_to_screen(self.history[ii][0:2]), convert_to_screen(self.history[ii-1][0:2]), 2)
+
         # Draw LiDAR Rays
         angles = self.state[2] + np.linspace(-0.5*self.params["fov"], 0.5*self.params["fov"], self.params["rays"])
         scan   = self.track.raycast(
@@ -305,8 +331,9 @@ class RaceCar():
                         )
         
         for angle, distance in zip(angles, scan):
-            endpoint = (self.state[0] + distance*np.cos(angle), self.state[1] + distance*np.sin(angle))
-            pygame.draw.line(surface, (0, 255, 0), convert_to_screen(self.state[0:2]), convert_to_screen(endpoint), 1)
+            endpoint   = (self.state[0] + distance*np.cos(angle), self.state[1] + distance*np.sin(angle))
+            startpoint = (self.state[0] + 2.0*np.cos(angle), self.state[1] + 2.0*np.sin(angle))
+            pygame.draw.line(surface, (0, 255, 0, 100), convert_to_screen(startpoint), convert_to_screen(endpoint), 1)
  
         self.screen.blit(surface, (0, 0))
  
