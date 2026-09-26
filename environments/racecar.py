@@ -222,9 +222,8 @@ class RaceCar():
         progress = self.track.progress(self.state[0:2])
 
         # Detect Lap Completion
-        delta_progress  = progress - self.progress
-        self.progress   = progress
-        self.cumulator += delta_progress
+        delta_progress = progress - self.progress
+        self.progress  = progress
 
         if delta_progress > self.track.total_length/2.0:
             delta_progress -= self.track.total_length
@@ -237,6 +236,8 @@ class RaceCar():
 
                 self.steps     = 0
                 self.cumulator = 0
+
+        self.cumulator += delta_progress
 
         # Detect Offtrack
         is_car_offtrack = abs(offset) > (self.params["track_width"]/2.0 - self.params["width"]/2.0)
