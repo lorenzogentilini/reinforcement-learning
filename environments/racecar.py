@@ -213,7 +213,7 @@ class RaceCar():
         self.history.append(copy.deepcopy(self.state))
 
         if len(self.history) > self.params["history"]:
-            self.history.pop()
+            self.history.pop(0)
 
         self.steps += 1
 
