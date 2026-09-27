@@ -54,26 +54,27 @@ def printall():
     
     print("************************************************************ \n")
 
-def make(name_):
+def make(name_, render_mode_):
     if GYMNASIUM and name_ in envs.registry.keys():
-        return GymnasiumEnvironment(name_)
+        return GymnasiumEnvironment(name_, render_mode_)
     elif MUJOCO and name_ in playground_registry.ALL_ENVS:
-        return PlaygroundEnvironment(name_)
+        return PlaygroundEnvironment(name_, render_mode_)
     else:
-        return environments.build(name_)
+        return environments.build(name_, {"render_mode_": render_mode_})
 
 if GYMNASIUM:
     @environments.add
     class GymnasiumEnvironment():
-        def __init__(self, name_):
+        def __init__(self, name_, render_mode_ = "human"):
             self.name             = name_
-            self.environment      = gym.make(name_, render_mode = "human")
+            self.environment      = gym.make(name_, render_mode = render_mode_)
             self.observation_size = self.environment.observation_space.shape[0]
             self.action_size      = self.environment.action_space.shape[0]
             self.action_lower     = self.environment.action_space.low
             self.action_upper     = self.environment.action_space.high
             self.averager         = AverageMeter()
             self.total_rewards    = []
+            self.render_mode      = render_mode_
 
             # Print Environment Infos
             self.info()
@@ -105,11 +106,12 @@ if GYMNASIUM:
                     }
         
         def plot(self, path_):
-            if not os.path.exists(path_):
-                os.makedirs(path_, exist_ok = True)
+            if self.render_mode == "human":
+                if not os.path.exists(path_):
+                    os.makedirs(path_, exist_ok = True)
 
-            plt.plot(self.total_rewards, linewidth = 2.0, color = "darkgreen")
-            plt.savefig(path_ + "/rewards.png")
+                plt.plot(self.total_rewards, linewidth = 2.0, color = "darkgreen")
+                plt.savefig(path_ + "/rewards.png")
         
         def info(self):
             print("[GymnasiumEnvironment]: Environment Name\t",       self.name            )
@@ -119,7 +121,7 @@ if GYMNASIUM:
 if MUJOCO:
     @environments.add
     class PlaygroundEnvironment():
-        def __init__(self, name_):
+        def __init__(self, name_, render_mode_ = "human"):
             # Setting Environment Variables
             os.environ["XLA_FLAGS"] = os.environ.get("XLA_FLAGS", "") + " --xla_gpu_triton_gemm_any=True"
             os.environ["MUJOCO_GL"] = "egl"
@@ -136,6 +138,7 @@ if MUJOCO:
             self.current_step     = 0
             self.rollout_states   = []
             self.total_rewards    = []
+            self.render_mode      = render_mode_
 
             # Print Environment Infos
             self.info()
@@ -172,26 +175,27 @@ if MUJOCO:
                     }
         
         def plot(self, path_):
-            if not os.path.exists(path_):
-                os.makedirs(path_, exist_ok = True)
+            if self.render_mode == "human":
+                if not os.path.exists(path_):
+                    os.makedirs(path_, exist_ok = True)
 
-            plt.plot(self.total_rewards, linewidth = 2.0, color = "darkgreen")
-            plt.savefig(path_ + "/rewards.png")
+                plt.plot(self.total_rewards, linewidth = 2.0, color = "darkgreen")
+                plt.savefig(path_ + "/rewards.png")
 
-            option = mujoco.MjvOption()
-            option.flags[mujoco.mjtVisFlag.mjVIS_TRANSPARENT ] = False
-            option.flags[mujoco.mjtVisFlag.mjVIS_PERTFORCE   ] = False
-            option.flags[mujoco.mjtVisFlag.mjVIS_CONTACTFORCE] = False
+                option = mujoco.MjvOption()
+                option.flags[mujoco.mjtVisFlag.mjVIS_TRANSPARENT ] = False
+                option.flags[mujoco.mjtVisFlag.mjVIS_PERTFORCE   ] = False
+                option.flags[mujoco.mjtVisFlag.mjVIS_CONTACTFORCE] = False
 
-            frames = self.environment.render   ( \
-                                                    self.rollout_states,
-                                                    height       = 480,
-                                                    width        = 640,
-                                                    camera       = 0, 
-                                                    scene_option = option
-                                                )
+                frames = self.environment.render   ( \
+                                                        self.rollout_states,
+                                                        height       = 480,
+                                                        width        = 640,
+                                                        camera       = 0, 
+                                                        scene_option = option
+                                                    )
 
-            media.write_video(path_ + "/rollout.mp4", frames, fps = 1.0/self.environment.dt)
+                media.write_video(path_ + "/rollout.mp4", frames, fps = 1.0/self.environment.dt)
         
         def info(self):
             print("[PlaygroundEnvironment]: Environment Name\t",       self.name            )

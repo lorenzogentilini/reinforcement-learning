@@ -24,23 +24,13 @@ if __name__ == "__main__":
     config  = yaml.safe_load(open(cfgpath))
 
     # Build Up Environment
-    environment = make(config["environment"])
-
-    if environment is None:
-        print("[Trainer]: Environment Not Available")
-        print("[Trainer]: Here a List of Currently Implemented Environments")
-
-        # Print Available Environments
-        printall()
-
-        # Exit Training
-        exit()
+    environment = [make(config["environment"], "human" if ii == 0 else None) for ii in range(config["realizations"])]
 
     # Build Up Agent
     config['agent']['params'].update( \
                                         { \
-                                            "observation_channels_": environment.observation_size,
-                                            "action_channels_"     : environment.action_size
+                                            "observation_channels_": environment[0].observation_size,
+                                            "action_channels_"     : environment[0].action_size
                                         }
                                     )
     agent = agents.build( \
@@ -49,7 +39,7 @@ if __name__ == "__main__":
                         )
 
     # Load Petrained Weights
-    datapath = os.path.dirname(os.path.abspath(__file__)) + "/models/" + environment.name + "/" + agent.name
+    datapath = os.path.dirname(os.path.abspath(__file__)) + "/models/" + environment[0].name + "/" + agent.name
 
     if config["load_pretrained"]:
         agent.load(datapath)
@@ -63,52 +53,57 @@ if __name__ == "__main__":
     # Put Agent in Training Mode
     agent.train()
 
-    for episode in range(config["total_episodes"]):
-        # Reset Environment
-        observation = environment.reset()
+    # Reset All Environments
+    observation = [] 
+    for item in environment:
+        observation.append(agent.normalize(item.reset()))
 
-        # Normalize Observation
-        observation = agent.normalize(observation)
+    # Rollout All Episodes
+    episode = 0
 
-        while True:
-            with torch.no_grad():
-                # Sample Action From Agent
-                action, info = agent.action(observation)
+    while episode < config["total_episodes"]:
+        with torch.no_grad():
+            # Sample Action From Agent
+            action, info = agent.action(np.stack(observation, axis=0))
 
-                # Apply Action to the Environment
-                data = environment.step(action)
+            # Apply Action to the Environment
+            for ii, item in enumerate(environment):
+                data = item.step(action[ii])
 
                 # Normalize Observation
                 data["next_observation"] = agent.normalize(data["next_observation"])
 
                 # Store Training Data
                 agent.store ( \
-                                observation,
-                                action,
+                                observation[ii],
+                                action[ii],
                                 data["next_observation"],
                                 data["reward"],
                                 data["done"],
                                 info
                             )
-            
-            # Perform a Training Iteration
-            agent.update()
 
-            # Refresh Observation
-            observation = data["next_observation"]
-            
-            if data["done"]:
-                print   ( \
-                            "[Trainer]:",
-                            "Episode", episode, " -- ",
-                            "Average Reward",  environment.averager.average
-                        )
-                
-                break
+                # Refresh Observation
+                observation[ii] = data["next_observation"]
 
+                # Reset Terminated Environment
+                if data["done"]:
+                    print   ( \
+                                "[Trainer]:",
+                                "Episode", episode, " -- ",
+                                "Average Reward",  item.averager.average
+                            )
+
+                    observation[ii] = agent.normalize(item.reset())
+                    episode += 1
+        
+        # Perform a Training Iteration
+        agent.update()
+
+        # Check Weigth Saving
         if episode % config["save_frequency"] == 0:
             # Save Agent Data
             agent.save(datapath)
             
             # Save Reward Plot
-            environment.plot(datapath)
+            environment[0].plot(datapath)

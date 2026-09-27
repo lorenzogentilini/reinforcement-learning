@@ -1,4 +1,5 @@
 environment:     "RaceCar"
+realizations:    5
 total_episodes:  10000
 save_frequency:  20
 load_pretrained: True

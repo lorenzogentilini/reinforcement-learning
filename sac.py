@@ -436,15 +436,15 @@ class SAC():
     def action(self, observation_):
         if self.training and (len(self.buffer) < max(self.batch_size, self.warmup_steps)):
             # Sample Action Randomly
-            action = np.random.uniform(-1, 1, size = (self.action_channels))
+            action = np.random.uniform(-1, 1, size = (observation_.shape[0], self.action_channels))
 
             return action, None
         else:
             with torch.no_grad():
                 # Convert Observation to Torch Tensor
-                observation = torch.from_numpy(observation_).type(torch.float).to(self.device).unsqueeze(0)
+                observation = torch.from_numpy(observation_).type(torch.float).to(self.device)
 
                 # Sample From Actor
                 action, _ = self.actor.sample(observation, deterministic_ = not self.training)
 
-            return action.squeeze(0).detach().cpu().numpy(), None
+            return action.detach().cpu().numpy(), None

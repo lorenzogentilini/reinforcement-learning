@@ -107,6 +107,7 @@ class Track:
 class RaceCar():
     def __init__(
                     self,
+                    render_mode_ = "human",
                     params_ = {
                             "dt"                : 0.05,
                             "track_width"       : 12.0,
@@ -141,15 +142,17 @@ class RaceCar():
         self.averager         = AverageMeter()
         self.total_rewards    = []
         self.history          = []
+        self.render_mode      = render_mode_
 
         self.params["steering_rate"] = 2*self.params["steering"]/self.params["lock_to_lock_time"]
 
         # Setup Pygame Window
-        pygame.init()
-        self.screen = pygame.display.set_mode((self.params["render_size"], self.params["render_size"]))
-        self.clock  = pygame.time.Clock()
+        if self.render_mode == "human":
+            pygame.init()
+            self.screen = pygame.display.set_mode((self.params["render_size"], self.params["render_size"]))
+            self.clock  = pygame.time.Clock()
 
-        pygame.display.set_caption("RaceCar")
+            pygame.display.set_caption("RaceCar")
 
         # Print Environment Infos
         self.info()
@@ -254,7 +257,8 @@ class RaceCar():
         self.averager.update(reward)
 
         # Render Step
-        self.render()
+        if self.render_mode == "human":
+            self.render()
 
         return  { \
                     "next_observation": self.observation(),

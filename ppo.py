@@ -440,10 +440,10 @@ class PPO():
     def action(self, observation_):
         with torch.no_grad():
             # Convert Observation to Torch Tensor
-            observation = torch.from_numpy(observation_).type(torch.float).to(self.device).unsqueeze(0)
+            observation = torch.from_numpy(observation_).type(torch.float).to(self.device)
 
             # Sample From Actor
             action, logprob = self.actor.sample(observation, deterministic_ = not self.training)
 
-        return  action .squeeze(0).detach().cpu().numpy(), \
-                logprob.squeeze(0).detach().cpu().numpy()
+        return  action .detach().cpu().numpy(), \
+                logprob.detach().cpu().numpy()
